@@ -1,4 +1,4 @@
 #!/bin/bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17
-export PATH=$JAVA_HOME/bin:$PATH
-exec /Users/jes/.local/bin/mvn "$@"
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21
+export PATH=$JAVA_HOME/bin:/opt/homebrew/bin:$PATH
+exec /opt/homebrew/bin/mvn "$@"

@@ -95,16 +95,6 @@ public class DaramAutoConfiguration {
     }
 
     @Bean
-    @ConditionalOnMissingBean(TelemetryPublisher.class)
-    @ConditionalOnProperty(name = "daram.sdk.telemetry-channel", havingValue = "kafka")
-    public TelemetryPublisher kafkaTelemetryPublisher(
-            DaramSdkProperties properties,
-            ObjectProvider<KafkaTemplate<String, Object>> kafkaTemplateProvider,
-            ObjectMapper daramObjectMapper) {
-        return new KafkaTelemetryPublisher(properties, kafkaTemplateProvider, daramObjectMapper);
-    }
-
-    @Bean
     @ConditionalOnMissingBean
     public TelemetryClient telemetryClient(TelemetryPublisher publisher, DaramSdkProperties properties) {
         return new TelemetryClient(publisher, properties);
@@ -138,14 +128,32 @@ public class DaramAutoConfiguration {
         return new MemoryOutboxStore();
     }
 
-    @Bean
-    @ConditionalOnMissingBean
-    public OutboxMessageDispatcher outboxMessageDispatcher(
-            ObjectProvider<KafkaTemplate<String, Object>> kafkaTemplateProvider) {
-        KafkaTemplate<String, Object> kafkaTemplate = kafkaTemplateProvider.getIfAvailable();
-        if (kafkaTemplate != null) {
-            return new KafkaOutboxMessageDispatcher(kafkaTemplate);
+    @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnClass(name = "org.springframework.kafka.core.KafkaTemplate")
+    static class KafkaConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(TelemetryPublisher.class)
+        @ConditionalOnProperty(name = "daram.sdk.telemetry-channel", havingValue = "kafka")
+        public TelemetryPublisher kafkaTelemetryPublisher(
+                DaramSdkProperties properties,
+                ObjectProvider<KafkaTemplate<String, Object>> kafkaTemplateProvider,
+                ObjectMapper daramObjectMapper) {
+            return new KafkaTelemetryPublisher(properties, kafkaTemplateProvider, daramObjectMapper);
         }
+
+        @Bean
+        @org.springframework.boot.autoconfigure.condition.ConditionalOnBean(KafkaTemplate.class)
+        @ConditionalOnMissingBean(OutboxMessageDispatcher.class)
+        @SuppressWarnings("unchecked")
+        public OutboxMessageDispatcher kafkaOutboxMessageDispatcher(KafkaTemplate<?, ?> kafkaTemplate) {
+            return new KafkaOutboxMessageDispatcher((KafkaTemplate<String, Object>) kafkaTemplate);
+        }
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(OutboxMessageDispatcher.class)
+    public OutboxMessageDispatcher loggingOutboxMessageDispatcher() {
         return new LoggingOutboxMessageDispatcher();
     }
 
