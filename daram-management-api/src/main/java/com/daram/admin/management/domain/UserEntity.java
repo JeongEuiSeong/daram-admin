@@ -1,0 +1,73 @@
+package com.daram.admin.management.domain;
+
+import com.daram.admin.common.enums.RoleType;
+import jakarta.persistence.*;
+import lombok.*;
+
+import java.time.Instant;
+
+@Entity
+@Table(name = "users")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class UserEntity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "username", nullable = false, unique = true, length = 64)
+    private String username;
+
+    @Column(name = "password_hash", nullable = false, length = 128)
+    private String passwordHash;
+
+    @Column(name = "email", nullable = false, length = 128)
+    private String email;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "role", nullable = false, length = 32)
+    private RoleType role;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 32)
+    @Builder.Default
+    private UserStatus status = UserStatus.ACTIVE;
+
+    @Column(name = "failed_login_attempts", nullable = false)
+    @Builder.Default
+    private Integer failedLoginAttempts = 0;
+
+    @Column(name = "locked_at")
+    private Instant lockedAt;
+
+    @Column(name = "last_login_at")
+    private Instant lastLoginAt;
+
+    @Column(name = "password_changed_at", nullable = false)
+    @Builder.Default
+    private Instant passwordChangedAt = Instant.now();
+
+    @Column(name = "otp_secret", length = 64)
+    private String otpSecret;
+
+    @Column(name = "otp_enabled", nullable = false)
+    @Builder.Default
+    private Boolean otpEnabled = true;
+
+    @Column(name = "group_id")
+    private Long groupId;
+
+    /**
+     * 쉼표로 구분된 허용 프로젝트 키 (null이면 전체 허용)
+     */
+    @Column(name = "allowed_projects", length = 256)
+    private String allowedProjects;
+
+    @Column(name = "created_at", nullable = false)
+    @Builder.Default
+    private Instant createdAt = Instant.now();
+}

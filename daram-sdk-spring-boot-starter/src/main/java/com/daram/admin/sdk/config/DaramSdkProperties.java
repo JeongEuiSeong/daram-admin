@@ -1,0 +1,21 @@
+package com.daram.admin.sdk.config;
+
+import com.daram.admin.common.enums.EnvironmentType;
+import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@Data
+@ConfigurationProperties(prefix = "daram.sdk")
+public class DaramSdkProperties {
+    private boolean enabled = true;
+    private String projectKey = "sample-service";
+    private EnvironmentType envType = EnvironmentType.DEV;
+    private String managementUrl = "http://localhost:8080";
+    private String localCacheDir = System.getProperty("user.home") + "/.daram";
+    private long syncIntervalMs = 5000L; // 5초 주기 폴링
+    private long heartbeatIntervalMs = 15000L; // 15초 주기 하트비트
+    private int telemetryBatchSize = 50;
+    private long telemetryFlushIntervalMs = 3000L;
+    private String telemetryChannel = "http"; // "http" (로컬/기본값) 또는 "kafka" (운영용)
+    private String kafkaTopic = "daram-telemetry-events";
+}

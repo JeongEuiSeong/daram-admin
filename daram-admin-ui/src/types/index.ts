@@ -1,0 +1,204 @@
+export type EnvironmentType = 'DEV' | 'QA' | 'PROD';
+
+export interface Project {
+  id: number;
+  projectKey: string;
+  name: string;
+  description?: string;
+  createdAt: string;
+}
+
+export interface ResilienceConfig {
+  connectionTimeoutMs?: number;
+  readTimeoutMs?: number;
+  maxRetryAttempts?: number;
+  initialBackoffMs?: number;
+  maxBackoffMs?: number;
+  circuitBreakerEnabled?: boolean;
+  failureRateThreshold?: number;
+  rateLimitRps?: number;
+}
+
+export interface ApiDefinition {
+  apiId: string;
+  name: string;
+  description?: string;
+  httpMethod: string;
+  path: string;
+  headers?: Record<string, string>;
+  contentType?: string;
+  authType?: string;
+  secretRefId?: string;
+  isIdempotent?: boolean;
+  enabled?: boolean;
+  resilienceConfig?: ResilienceConfig;
+}
+
+export interface ApiGroup {
+  groupId: string;
+  name: string;
+  apis: ApiDefinition[];
+}
+
+export interface ExternalSystem {
+  systemId: string;
+  name: string;
+  description?: string;
+  baseUrl: string;
+  authType?: string;
+  apiGroups: ApiGroup[];
+}
+
+export interface FeatureFlag {
+  flagKey: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  rolloutPercentage: number;
+  targetedUserIds?: string[];
+}
+
+export interface SystemPolicy {
+  policyKey: string;
+  name: string;
+  dataType: string;
+  defaultValue: string;
+  currentValue?: string;
+}
+
+export interface ConfigurationSnapshot {
+  snapshotId?: string;
+  version?: number;
+  projectId: string;
+  environment: EnvironmentType;
+  externalSystems: ExternalSystem[];
+  featureFlags: FeatureFlag[];
+  systemPolicies: SystemPolicy[];
+  publishedAt?: string;
+  publishedBy?: string;
+  snapshotHash?: string;
+}
+
+export interface DraftEntity {
+  id: number;
+  projectKey: string;
+  envType: EnvironmentType;
+  status: 'DRAFT' | 'VALIDATED' | 'VALIDATION_FAILED' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'PUBLISHED';
+  contentJson: string;
+  version: number;
+  createdBy: string;
+  approvedBy?: string;
+  validationError?: string;
+  updatedAt: string;
+}
+
+export interface SnapshotEntity {
+  id: number;
+  snapshotId: string;
+  projectKey: string;
+  envType: EnvironmentType;
+  version: number;
+  contentJson: string;
+  snapshotHash: string;
+  publishedBy: string;
+  publishedAt: string;
+}
+
+export interface SecretItem {
+  refId: string;
+  projectKey: string;
+  envType: EnvironmentType;
+  secretKey: string;
+  providerType: string;
+  maskedValue: string;
+}
+
+export interface MonitoringSummary {
+  totalCalls: number;
+  successCalls: number;
+  failureCalls: number;
+  successRate: number;
+}
+
+export interface ApiCallRecord {
+  id: number;
+  correlationId: string;
+  projectKey: string;
+  envType: EnvironmentType;
+  systemId: string;
+  apiId: string;
+  httpMethod: string;
+  endpoint: string;
+  statusCode: number;
+  responseTimeMs: number;
+  isSuccess: boolean;
+  errorMessage?: string;
+  createdAt: string;
+}
+
+export interface AuditLog {
+  id: number;
+  action: string;
+  targetType: string;
+  targetId: string;
+  operator: string;
+  detailJson?: string;
+  createdAt: string;
+}
+
+export interface MenuPermission {
+  menuCode: string;
+  menuName: string;
+  path: string;
+  icon?: string;
+  orderNo: number;
+  canRead: boolean;
+  canWrite: boolean;
+  apiPatterns: string[];
+}
+
+export interface AuthSessionUser {
+  userId: number;
+  username: string;
+  email: string;
+  role: 'SUPER_ADMIN' | 'PLATFORM_ADMIN' | 'PROJECT_ADMIN' | 'OPERATOR' | 'APPROVER' | 'VIEWER';
+  groupCode: string;
+  groupName: string;
+  allowedMenus: MenuPermission[];
+  lastLoginAt?: string;
+}
+
+export interface UserSummary {
+  id: number;
+  username: string;
+  email: string;
+  role: string;
+  status: 'ACTIVE' | 'LOCKED' | 'DORMANT';
+  failedLoginAttempts: number;
+  lockedAt?: string;
+  lastLoginAt?: string;
+  passwordChangedAt?: string;
+  groupId?: number;
+  groupName?: string;
+  otpEnabled?: boolean;
+  createdAt: string;
+}
+
+export interface UserGroup {
+  id: number;
+  groupCode: string;
+  groupName: string;
+  description?: string;
+  createdAt: string;
+}
+
+export interface PageAccessLog {
+  id: number;
+  username: string;
+  menuCode?: string;
+  path: string;
+  clientIp?: string;
+  userAgent?: string;
+  sessionId?: string;
+  createdAt: string;
+}

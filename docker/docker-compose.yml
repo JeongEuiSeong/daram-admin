@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: daram-postgres
+    environment:
+      POSTGRES_DB: daram_admin
+      POSTGRES_USER: daram_user
+      POSTGRES_PASSWORD: daram_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - daram_pgdata:/var/lib/postgresql/data
+
+volumes:
+  daram_pgdata:

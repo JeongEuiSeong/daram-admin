@@ -1,0 +1,19 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: sample-receiver-service
+
+daram:
+  sdk:
+    management-url: http://localhost:8080
+    project-key: sample-service
+    env-type: DEV
+    polling-interval-seconds: 5
+    local-snapshot-path: ./data/daram-snapshot.json
+
+logging:
+  level:
+    com.daram.admin.sdk: INFO
+    com.example.receiver: DEBUG

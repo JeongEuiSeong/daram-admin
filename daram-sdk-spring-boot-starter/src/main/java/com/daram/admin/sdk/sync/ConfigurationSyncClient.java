@@ -1,0 +1,98 @@
+package com.daram.admin.sdk.sync;
+
+import com.daram.admin.common.enums.EnvironmentType;
+import com.daram.admin.common.model.ConfigurationSnapshot;
+import com.daram.admin.sdk.cache.LocalSnapshotStore;
+import com.daram.admin.sdk.config.DaramSdkProperties;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+import java.net.InetAddress;
+import java.util.UUID;
+
+@Component
+@Slf4j
+public class ConfigurationSyncClient {
+
+    private final RestClient restClient;
+    private final LocalSnapshotStore snapshotStore;
+    private final DaramSdkProperties properties;
+    private final String instanceId;
+
+    public ConfigurationSyncClient(LocalSnapshotStore snapshotStore, DaramSdkProperties properties) {
+        this.snapshotStore = snapshotStore;
+        this.properties = properties;
+        this.instanceId = "inst-" + UUID.randomUUID().toString().substring(0, 8);
+        this.restClient = RestClient.builder()
+                .baseUrl(properties.getManagementUrl())
+                .build();
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void onStartup() {
+        log.info("Daram SDK initialized. Instance ID: {}", instanceId);
+        syncSnapshot();
+        sendHeartbeat();
+    }
+
+    @Scheduled(fixedDelayString = "${daram.sdk.sync-interval-ms:5000}")
+    public void pollVersion() {
+        try {
+            record VersionDto(String projectKey, EnvironmentType envType, Long version, String snapshotHash) {}
+            VersionDto versionInfo = restClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/api/v1/sync/version")
+                            .queryParam("projectKey", properties.getProjectKey())
+                            .queryParam("envType", properties.getEnvType())
+                            .build())
+                    .retrieve()
+                    .body(VersionDto.class);
+
+            if (versionInfo != null && versionInfo.version() > snapshotStore.getCurrentVersion()) {
+                log.info("New snapshot detected (local v{} -> remote v{}). Downloading...",
+                        snapshotStore.getCurrentVersion(), versionInfo.version());
+                syncSnapshot();
+            }
+        } catch (Exception e) {
+            log.debug("Polling failed (server might be down, using local cache): {}", e.getMessage());
+        }
+    }
+
+    public synchronized void syncSnapshot() {
+        try {
+            ConfigurationSnapshot remoteSnapshot = restClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/api/v1/sync/snapshot")
+                            .queryParam("projectKey", properties.getProjectKey())
+                            .queryParam("envType", properties.getEnvType())
+                            .build())
+                    .retrieve()
+                    .body(ConfigurationSnapshot.class);
+
+            if (remoteSnapshot != null) {
+                snapshotStore.update(remoteSnapshot);
+            }
+        } catch (Exception e) {
+            log.warn("Failed to sync snapshot from Management Plane: {}. Using existing cache.", e.getMessage());
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${daram.sdk.heartbeat-interval-ms:15000}")
+    public void sendHeartbeat() {
+        try {
+            String ip = InetAddress.getLocalHost().getHostAddress();
+            record HeartbeatDto(String instanceId, String projectKey, EnvironmentType envType, String ipAddress, Long currentVersion) {}
+            restClient.post()
+                    .uri("/api/v1/sync/heartbeat")
+                    .body(new HeartbeatDto(instanceId, properties.getProjectKey(), properties.getEnvType(), ip, snapshotStore.getCurrentVersion()))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception e) {
+            log.debug("Heartbeat failed: {}", e.getMessage());
+        }
+    }
+}

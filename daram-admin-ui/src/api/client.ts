@@ -1,0 +1,332 @@
+import {
+  ConfigurationSnapshot,
+  DraftEntity,
+  EnvironmentType,
+  MonitoringSummary,
+  Project,
+  SecretItem,
+  SnapshotEntity,
+  ApiCallRecord,
+  AuditLog
+} from '../types';
+
+const API_BASE = '/api/v1';
+
+export async function fetchProjects(): Promise<Project[]> {
+  try {
+    const res = await fetch(`${API_BASE}/projects`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    console.error('Failed to fetch projects', e);
+    return [];
+  }
+}
+
+export async function fetchDraft(projectKey: string, envType: EnvironmentType): Promise<DraftEntity | null> {
+  try {
+    const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/draft`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    console.error('Failed to fetch draft', e);
+    return null;
+  }
+}
+
+export async function saveDraft(
+  projectKey: string,
+  envType: EnvironmentType,
+  snapshot: ConfigurationSnapshot,
+  operator = 'admin'
+): Promise<DraftEntity> {
+  const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/draft`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Operator': operator },
+    body: JSON.stringify(snapshot),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Save failed' }));
+    throw new Error(err.message || 'Save failed');
+  }
+  return res.json();
+}
+
+export async function validateDraft(projectKey: string, envType: EnvironmentType) {
+  const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/validate`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    return { valid: false, errors: ['서버 검증 요청 실패 (HTTP ' + res.status + ')'] };
+  }
+  return res.json();
+}
+
+export async function requestApproval(projectKey: string, envType: EnvironmentType, operator = 'operator') {
+  const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/request-approval`, {
+    method: 'POST',
+    headers: { 'X-Operator': operator },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Request approval failed' }));
+    throw new Error(err.message || 'Request approval failed');
+  }
+  return res.json();
+}
+
+export async function approveDraft(projectKey: string, envType: EnvironmentType, approver = 'approver1') {
+  const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/approve`, {
+    method: 'POST',
+    headers: { 'X-Operator': approver },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Approval failed' }));
+    throw new Error(err.message || 'Approval failed');
+  }
+  return res.json();
+}
+
+export async function rejectDraft(projectKey: string, envType: EnvironmentType, reason: string, approver = 'approver1') {
+  const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/reject`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Operator': approver },
+    body: JSON.stringify({ reason }),
+  });
+  return res.json();
+}
+
+export async function publishSnapshot(projectKey: string, envType: EnvironmentType, operator = 'admin'): Promise<SnapshotEntity> {
+  const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/publish`, {
+    method: 'POST',
+    headers: { 'X-Operator': operator },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Publish failed' }));
+    throw new Error(err.message || 'Publish failed');
+  }
+  return res.json();
+}
+
+export async function rollbackSnapshot(projectKey: string, envType: EnvironmentType, targetVersion: number, operator = 'admin'): Promise<SnapshotEntity> {
+  const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/rollback/${targetVersion}`, {
+    method: 'POST',
+    headers: { 'X-Operator': operator },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Rollback failed' }));
+    throw new Error(err.message || 'Rollback failed');
+  }
+  return res.json();
+}
+
+export async function fetchSnapshots(projectKey: string, envType: EnvironmentType): Promise<SnapshotEntity[]> {
+  try {
+    const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/snapshots`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    console.error('Failed to fetch snapshots', e);
+    return [];
+  }
+}
+
+export async function fetchSecrets(projectKey: string, envType: EnvironmentType): Promise<SecretItem[]> {
+  try {
+    const res = await fetch(`${API_BASE}/secrets/${projectKey}/${envType}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    console.error('Failed to fetch secrets', e);
+    return [];
+  }
+}
+
+export async function createSecret(projectKey: string, envType: EnvironmentType, secretKey: string, plainValue: string): Promise<SecretItem> {
+  const res = await fetch(`${API_BASE}/secrets/${projectKey}/${envType}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ secretKey, plainValue }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Create secret failed' }));
+    throw new Error(err.message || 'Create secret failed');
+  }
+  return res.json();
+}
+
+export async function fetchMonitoringSummary(projectKey: string, envType: EnvironmentType): Promise<MonitoringSummary> {
+  try {
+    const res = await fetch(`${API_BASE}/monitoring/summary?projectKey=${projectKey}&envType=${envType}`);
+    if (!res.ok) return { totalCalls: 0, successCalls: 0, failureCalls: 0, successRate: 100 };
+    return await res.json();
+  } catch (e) {
+    return { totalCalls: 0, successCalls: 0, failureCalls: 0, successRate: 100 };
+  }
+}
+
+export async function fetchCallRecords(projectKey: string, envType: EnvironmentType): Promise<ApiCallRecord[]> {
+  try {
+    const res = await fetch(`${API_BASE}/monitoring/records?projectKey=${projectKey}&envType=${envType}&page=0&size=30`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.content) ? data.content : [];
+  } catch (e) {
+    console.error('Failed to fetch call records', e);
+    return [];
+  }
+}
+
+export async function fetchPayload(recordId: number) {
+  try {
+    const res = await fetch(`${API_BASE}/monitoring/records/${recordId}/payload`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function fetchAuditLogs(): Promise<AuditLog[]> {
+  try {
+    const res = await fetch(`${API_BASE}/audit-logs/recent`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    console.error('Failed to fetch audit logs', e);
+    return [];
+  }
+}
+
+export async function executeAgentTest(targetUrl: string, httpMethod: string, headers?: Record<string, string>, body?: string) {
+  const res = await fetch('/api/v1/agent/execute', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetUrl, httpMethod, headers, requestBody: body }),
+  });
+  return res.json();
+}
+
+import { AuthSessionUser, UserSummary, UserGroup, PageAccessLog } from '../types';
+
+export async function loginStep1(username: string, password: string) {
+  const res = await fetch(`${API_BASE}/auth/login/step1`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ username, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '로그인 실패' }));
+    throw new Error(err.message || '로그인 실패');
+  }
+  return res.json();
+}
+
+export async function loginStep2(username: string, otpCode: string): Promise<AuthSessionUser> {
+  const res = await fetch(`${API_BASE}/auth/login/step2`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ username, otpCode }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'OTP 검증 실패' }));
+    throw new Error(err.message || 'OTP 검증 실패');
+  }
+  return res.json();
+}
+
+export async function fetchSession(): Promise<AuthSessionUser | null> {
+  try {
+    const res = await fetch(`${API_BASE}/auth/session`, {
+      credentials: 'include',
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function logout(): Promise<void> {
+  await fetch(`${API_BASE}/auth/logout`, {
+    method: 'POST',
+    credentials: 'include',
+  });
+}
+
+export async function logPageAccess(menuCode: string, path: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/auth/page-access`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ menuCode, path }),
+    });
+  } catch (e) {
+    // 감사로그 전송 실패는 UI 렌더링에 영향 주지 않음
+  }
+}
+
+export async function fetchUsers(): Promise<UserSummary[]> {
+  const res = await fetch(`${API_BASE}/auth/users`, { credentials: 'include' });
+  if (!res.ok) return [];
+  return res.json();
+}
+
+export async function createUser(data: { username: string; password: string; email: string; role: string; groupId: number }) {
+  const res = await fetch(`${API_BASE}/auth/users`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '사용자 등록 실패' }));
+    throw new Error(err.message || '사용자 등록 실패');
+  }
+  return res.json();
+}
+
+export async function unlockUser(userId: number) {
+  const res = await fetch(`${API_BASE}/auth/users/${userId}/unlock`, {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '잠금 해제 실패' }));
+    throw new Error(err.message || '잠금 해제 실패');
+  }
+  return res.json();
+}
+
+export async function updateUserGroup(userId: number, groupId: number) {
+  const res = await fetch(`${API_BASE}/auth/users/${userId}/group`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ groupId }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '권한 그룹 변경 실패' }));
+    throw new Error(err.message || '권한 그룹 변경 실패');
+  }
+  return res.json();
+}
+
+export async function fetchGroups(): Promise<UserGroup[]> {
+  const res = await fetch(`${API_BASE}/auth/groups`, { credentials: 'include' });
+  if (!res.ok) return [];
+  return res.json();
+}
+
+export async function fetchPageAccessLogs(page = 0, size = 30): Promise<PageAccessLog[]> {
+  const res = await fetch(`${API_BASE}/auth/page-access-logs?page=${page}&size=${size}`, { credentials: 'include' });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data?.content) ? data.content : [];
+}

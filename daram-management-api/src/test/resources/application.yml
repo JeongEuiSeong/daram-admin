@@ -1,0 +1,20 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:daramtestdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=PostgreSQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    database-platform: org.hibernate.dialect.H2Dialect
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+daram:
+  secret:
+    master-key: "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
+  security:
+    jwt-secret: "dGFyZ2V0LXN1cGVyLXNlY3JldC1qd3Qta2V5LTEyMzQ1Njc4OTAxMjM0NTY3ODkwMQ=="
