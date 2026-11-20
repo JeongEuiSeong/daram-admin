@@ -145,8 +145,16 @@ flowchart TB
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
 - **전체 단위/통합 테스트:** 18개 테스트 시나리오 **100% Pass**
-- **주요 검증 테스트 케이스:**
+- **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
+  1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
+  2. **Sample Receiver Service (:8081)**:
+     - **설정 동기화**: Management API(:8080)와 주기적 폴링을 통해 최신 불변 스냅샷(v1) 수신 및 로컬 캐싱 확인.
+     - **분산 Saga & Outbox**: 재고 선점 $\rightarrow$ 포인트 차감 $\rightarrow$ PG 결제 승인의 3단계 파이프라인 완결 및 Outbox 이벤트 비동기 디스패치 정상 확인.
+     - **분산 멱등성 가드 (`@Idempotent`)**: 동일 주문 ID(`ORD-2026-001`) 재요청 시 비즈니스 로직 재실행 없이 캐시된 200 OK 복원 즉시 반환 확인.
+     - **LIFO 자동 보상 롤백**: PG 가상 장애 주입 시 완료된 포인트 차감 및 재고 선점 단계의 정확한 LIFO 역순 롤백 및 `COMPENSATED` 전이 검증.
+     - **외부 연동 호출 (`PartnerApiClient`)**: 봉투 암호화된 API Key 복호화 및 Resilience Executor(서킷/재시도) 경유 모의 PG사 결제 승인 정상 확인.
+  3. **Admin Web Console (:3000)**: Vite Dev Server 구동, 정적 리소스 로딩 및 `/api` Reverse Proxy를 통한 8080 백엔드 연동 100% 정상 작동 확인.
+- **주요 단위 검증 테스트 케이스:**
   1. `IdempotentAspectTest`: SpEL 키 추출, 동시 요청 409 Conflict 차단, 캐시된 이전 200 응답 즉시 복원, 실패 시 락 해제
   2. `JdbcOutboxStoreTest`: 비즈니스 트랜잭션 롤백 시 아웃박스 이벤트 원자적 롤백 증명, PENDING 탐색, 재시도 초과 FAILED 격리
   3. `SagaCoordinatorTest`: 3단계 파이프라인 정상 완결 및 3단계 실패 시 완료된 1, 2단계의 LIFO 역순 자동 롤백 증명
-  4. `sample-receiver-service` E2E 실시간 검증: 실제 HTTP 호출을 통한 정상/중복/장애 복구 전 과정 검증 완료
