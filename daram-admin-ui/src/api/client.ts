@@ -144,10 +144,10 @@ export async function fetchSecrets(projectKey: string, envType: EnvironmentType)
   }
 }
 
-export async function createSecret(projectKey: string, envType: EnvironmentType, secretKey: string, plainValue: string): Promise<SecretItem> {
+export async function createSecret(projectKey: string, envType: EnvironmentType, secretKey: string, plainValue: string, operator = 'admin'): Promise<SecretItem> {
   const res = await fetch(`${API_BASE}/secrets/${projectKey}/${envType}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Operator': operator },
     body: JSON.stringify({ secretKey, plainValue }),
   });
   if (!res.ok) {
@@ -155,6 +155,17 @@ export async function createSecret(projectKey: string, envType: EnvironmentType,
     throw new Error(err.message || 'Create secret failed');
   }
   return res.json();
+}
+
+export async function deleteSecret(projectKey: string, envType: EnvironmentType, refId: string, operator = 'admin'): Promise<void> {
+  const res = await fetch(`${API_BASE}/secrets/${projectKey}/${envType}/${refId}`, {
+    method: 'DELETE',
+    headers: { 'X-Operator': operator },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Delete secret failed' }));
+    throw new Error(err.message || 'Delete secret failed');
+  }
 }
 
 export async function fetchMonitoringSummary(projectKey: string, envType: EnvironmentType): Promise<MonitoringSummary> {
@@ -316,6 +327,30 @@ export async function updateUserGroup(userId: number, groupId: number) {
     throw new Error(err.message || '권한 그룹 변경 실패');
   }
   return res.json();
+}
+
+export async function deleteUser(userId: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/auth/users/${userId}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '사용자 삭제 실패' }));
+    throw new Error(err.message || '사용자 삭제 실패');
+  }
+}
+
+export async function resetUserPassword(userId: number, newPassword: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/auth/users/${userId}/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ newPassword }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '비밀번호 재설정 실패' }));
+    throw new Error(err.message || '비밀번호 재설정 실패');
+  }
 }
 
 export async function fetchGroups(): Promise<UserGroup[]> {

@@ -162,6 +162,44 @@ public class AuthController {
     }
 
     /**
+     * 사용자 삭제 (최고 관리자 전용)
+     */
+    @DeleteMapping("/users/{userId}")
+    public ResponseEntity<?> deleteUser(@PathVariable("userId") Long userId, HttpSession session) {
+        AuthDto.LoginSuccessResponse operator = getOperator(session);
+        try {
+            authService.deleteUser(userId, operator.getUsername());
+            return ResponseEntity.ok(Map.of("success", true, "message", "사용자가 성공적으로 삭제되었습니다."));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    /**
+     * 비밀번호 재설정 (최고 관리자 전용)
+     */
+    @PostMapping("/users/{userId}/reset-password")
+    public ResponseEntity<?> resetPassword(@PathVariable("userId") Long userId,
+                                           @RequestBody Map<String, String> body,
+                                           HttpSession session) {
+        AuthDto.LoginSuccessResponse operator = getOperator(session);
+        String newPassword = body != null ? body.get("newPassword") : null;
+        if (newPassword == null || newPassword.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "새 비밀번호를 입력해주세요."));
+        }
+        try {
+            authService.resetPassword(userId, newPassword, operator.getUsername());
+            return ResponseEntity.ok(Map.of("success", true, "message", "비밀번호가 성공적으로 재설정되었습니다."));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    /**
      * 권한 그룹 목록 조회
      */
     @GetMapping("/groups")

@@ -57,6 +57,11 @@ flowchart TB
 | **금융권 보안** | **90일 미접속 휴면 계정 자동 전환** | Instant/ChronoUnit, Scheduled Audit Batch | 방치된 관리자 계정을 탈취하여 악용하는 보안 위협 차단 |
 | **금융권 보안** | **안전한 세션 쿠키 & 중복 로그인 방어** | HttpOnly, SameSite=Strict, Secure, ConcurrentSessionMap | XSS를 통한 세션 탈취 방지, 15분 유휴 타임아웃, 다중 기기 중복 로그인 감지 및 이전 세션 강제 만료 |
 | **보안 & 인가** | **메뉴 & 백엔드 API RBAC 이중 차단** | HandlerInterceptor, PatternMatcher, Spring Web | 권한 없는 화면의 UI 진입 차단뿐만 아니라, DevTools/cURL 등을 통한 직접적인 백엔드 REST API 호출까지 403 Forbidden 차단 |
+| **보안 & 인가** | **단일 인증 세션 기반 작업자 식별 일원화** | React Context, HttpOnly Session Cookie, Audit Trail Sync | 프로토타입 단계의 헤더 모의(Mock) 작업자 선택기를 완전 제거하고, 2FA 실로그인 세션 기반으로 작업자 신원을 일원화하여 금융 감사 추적의 무결성 보장 |
+| **보안 & 인가** | **권한 기반 화면별 등록/수정 가드 (Fine-grained RBAC UI Guard)** | React Props, RBAC Token Context, Backend RbacAccessInterceptor, MenuPermission (`canWrite`) | 조회 전용 운영자(`VIEWER_GROUP` 등)가 무단으로 비즈니스 정책이나 API 설정을 변경할 수 없도록 UI 등록/수정/삭제 버튼을 동적으로 비활성화하고, 비인가 REST 호출은 백엔드 인터셉터에서 403 Forbidden으로 2중 원천 차단 |
+| **형상 관리** | **Feature Flag & System Policy 동적 등록/수정/Kill-Switch** | React Modal, Draft Pipeline, Dynamic JSON State, In-line Editing | 코드 재배포 없이 런타임에 점진적 롤아웃(Canary), 화이트리스트 타겟팅, 긴급 Kill-Switch 및 타입 안전(String, Number, Boolean, JSON) 운영 정책을 실시간 등록/수정 |
+| **연동 거버넌스** | **외부 시스템 & API 엔드포인트 계층적 형상 등록/수정** | Hierarchical Tree View, Resilience4j Parameters Form, Draft Persistence | External System $\rightarrow$ API Group $\rightarrow$ Individual API 3단계 계층 구조 및 장애 격리(Timeout, Retry, CircuitBreaker, RateLimit) 파라미터를 관리 콘솔에서 직관적으로 등록/수정 |
+| **금융권 보안** | **시크릿 참조 암호화 등록 및 키 회전 (Secret Envelope Key Rotation)** | AES-256-GCM Envelope Encryption, DEK/KEK Re-encryption, Audit Log | 외부 결제 API 키 등 보안 인증정보를 DB 평문 노출 없이 안전하게 등록하고, 주기적인 보안 규정 준수를 위한 키 회전(Key Rotation) 및 즉시 삭제 지원 |
 | **감사 로그** | **화면 접근 & 데이터 변경 Diff 감사로그** | AOP / Interceptor, JSON Diff, Async Logging | 침해 사고 또는 데이터 위변조 발생 시 추적을 위한 화면 접근 이력 및 변경 전/후 상세 데이터 추적성(Traceability) 확보 |
 | **회복 탄력성** | **적응형 서킷 브레이커 & 재시도** | Resilience4j (CircuitBreaker, Retry, Bulkhead) | 외부 연동 서비스(PG, 알림 등) 장애 시 시스템 전체로 장애가 전파되는 연쇄 폭포(Cascading Failure) 현상 차단 |
 | **형상 관리** | **피처 플래그 & 런타임 정책 동기화** | Polling Client, Local Snapshot Store, Fallback Cache | 무중단 릴리즈, 카나리 배포, 긴급 Kill-Switch 기능 및 관리 서버 장애 시에도 로컬 디스크 스냅샷으로 영구 가용성 확보 |
@@ -125,6 +130,26 @@ flowchart TB
   - 화면 진입 시 `page_access_logs`에 IP, User-Agent, 사용자 정보를 기록.
   - 데이터 변경 행위 시 `audit_logs`에 변경 전/후 JSON Diff를 기록하여 데이터 무결성 보장.
 
+#### 5) 세분화된 화면별 쓰기 권한 통제 및 실시간 형상 관리 (Fine-grained Write Permission & Dual RBAC Guard)
+- **존재 이유:**
+  - 금융권 관리 콘솔에서는 부서/역할별(슈퍼관리자, 일반 운영자, 감사/조회 전용 등)로 조회만 가능한 사용자와 등록/수정이 가능한 사용자가 엄격히 분리되어야 합니다.
+  - 읽기 전용 사용자(`viewer1` 등)에게 수정 버튼이 노출되거나 불필요한 오류 팝업이 발생하는 혼선을 방지하고, 악의적인 클라이언트 변조 호출까지 백엔드 2중 방어로 완벽히 차단해야 합니다.
+- **설계 및 해결 방식:**
+  - **프론트엔드 세분화 가드:** 세션의 `allowedMenus`에 정의된 `canWrite` 플래그를 각 기능 페이지(`FeatureFlagsPage`, `SystemPoliciesPage`, `ApiConfigPage`, `SecretsPage`, `DraftPublishPage`, `SnapshotsPage`, `UserManagementPage`)로 주입.
+  - **동적 UI 제어:** `canWrite === false`일 경우 등록/수정/삭제/Kill-Switch 토글/배포/롤백 버튼을 비활성화하거나 숨김 처리하고 상단에 "읽기 전용 모드" 안내 뱃지를 표출.
+  - **백엔드 HTTP Method 차단:** 백엔드 `RbacAccessInterceptor`에서 쓰기 메서드(POST, PUT, DELETE, PATCH) 인입 시 사용자의 메뉴별 `canWrite`를 강제 검증하여 비인가 시 `403 Forbidden` 및 `RBAC_ACCESS_DENIED` 감사 로그 자동 영구 기록.
+  - **실시간 등록/수정 파이프라인:** 
+    - Feature Flags: 점진적 롤아웃(0~100%), 화이트리스트 사용자, 원클릭 Kill-Switch 토글 등록/수정.
+    - System Policies: String, Number, Boolean, JSON 타입 검증을 거친 런타임 정책 등록 및 인라인 수정.
+    - 외부 시스템 & API 연동: External System $\rightarrow$ API Group $\rightarrow$ API Definition 계층 구조 생성 및 Resilience4j(Timeout, Retry, CircuitBreaker) 파라미터 실시간 편집.
+    - Secrets: AES-256-GCM 봉투 암호화 신규 등록, 비밀값 재암호화 키 회전(Rotate), 즉시 삭제.
+    - 사용자 관리: 최고관리자 전용 신규 계정 등록, 5회 잠금 해제, 휴면 복구, 비밀번호 강제 재설정, 계정 삭제.
+- **적용 기술 및 라이브러리:**
+  - Spring HandlerInterceptor, AntPathMatcher, React 18, TypeScript, Lucide Icons, TailwindCSS.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - 프론트엔드에서 조작이 발생하더라도 백엔드 인터셉터에서 트랜잭션 시작 전에 403 차단.
+  - 모든 형상 변경은 즉시 배포되지 않고 Draft(초안) 상태로 원자적 저장된 후 정적 검증(Validation) 및 승인(Approval) 파이프라인을 거치도록 설계되어 운영 실수 방지.
+
 ---
 
 ## 4. 기술 스택 & 아키텍처 의사결정 (Tech Stack & ADR)
@@ -154,6 +179,12 @@ flowchart TB
      - **LIFO 자동 보상 롤백**: PG 가상 장애 주입 시 완료된 포인트 차감 및 재고 선점 단계의 정확한 LIFO 역순 롤백 및 `COMPENSATED` 전이 검증.
      - **외부 연동 호출 (`PartnerApiClient`)**: 봉투 암호화된 API Key 복호화 및 Resilience Executor(서킷/재시도) 경유 모의 PG사 결제 승인 정상 확인.
   3. **Admin Web Console (:3000)**: Vite Dev Server 구동, 정적 리소스 로딩 및 `/api` Reverse Proxy를 통한 8080 백엔드 연동 100% 정상 작동 확인.
+  4. **화면별 세분화된 쓰기 권한 가드 & 등록/수정 검증**:
+     - **Feature Flags**: 플래그 등록(Modal), 롤아웃 비율(%) 슬라이더, 화이트리스트 사용자 설정, 원클릭 Kill-Switch 토글, 플래그 수정/삭제 및 `viewer1` 접근 시 수정 버튼 비활성화 확인.
+     - **System Policies**: 4개 데이터 타입(STRING, NUMBER, BOOLEAN, JSON) 기반 신규 정책 등록, 테이블 내 현재 적용값(Current Value) 수정, 정책 삭제 및 쓰기 권한 가드 검증.
+     - **External Systems & APIs**: 시스템 등록, API 엔드포인트 정의 등록, Resilience4j(타임아웃, 재시도, 서킷브레이커) 파라미터 인라인 수정 및 Draft 실시간 저장 검증.
+     - **Secrets**: AES-256-GCM 신규 시크릿 등록, 비밀값 재암호화 키 회전(Rotate), 시크릿 삭제 및 읽기 전용 계정 차단 확인.
+     - **User Management**: 최고관리자(`SUPER_ADMIN`) 전용 신규 계정 등록, 5회 잠금 해제, 휴면 복구, 비밀번호 강제 재설정 및 계정 삭제 검증.
 - **주요 단위 검증 테스트 케이스:**
   1. `IdempotentAspectTest`: SpEL 키 추출, 동시 요청 409 Conflict 차단, 캐시된 이전 200 응답 즉시 복원, 실패 시 락 해제
   2. `JdbcOutboxStoreTest`: 비즈니스 트랜잭션 롤백 시 아웃박스 이벤트 원자적 롤백 증명, PENDING 탐색, 재시도 초과 FAILED 격리

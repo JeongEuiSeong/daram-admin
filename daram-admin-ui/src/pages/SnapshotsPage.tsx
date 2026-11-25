@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { EnvironmentType, SnapshotEntity } from '../types';
 import { fetchSnapshots, rollbackSnapshot } from '../api/client';
-import { RotateCcw, CheckCircle2, History, AlertCircle } from 'lucide-react';
+import { RotateCcw, CheckCircle2, History, AlertCircle, ShieldAlert } from 'lucide-react';
 
 interface SnapshotsProps {
   projectKey: string;
   envType: EnvironmentType;
   operator: string;
+  canWrite?: boolean;
 }
 
-export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, operator }) => {
+export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, operator, canWrite = true }) => {
   const [snapshots, setSnapshots] = useState<SnapshotEntity[]>([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -45,11 +46,19 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, o
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900">배포 스냅샷 버전 이력 & 롤백 (Rollback)</h2>
-        <p className="text-sm text-slate-500">
-          모든 배포된 스냅샷은 불변(Immutable)으로 보관되며, 필요 시 과거 특정 버전으로 1-Click 원자적 롤백할 수 있습니다.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">배포 스냅샷 버전 이력 & 롤백 (Rollback)</h2>
+          <p className="text-sm text-slate-500">
+            모든 배포된 스냅샷은 불변(Immutable)으로 보관되며, 필요 시 과거 특정 버전으로 1-Click 원자적 롤백할 수 있습니다.
+          </p>
+        </div>
+        {!canWrite && (
+          <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+            <ShieldAlert size={14} className="text-amber-600" />
+            읽기 전용 모드 (롤백 권한 없음)
+          </span>
+        )}
       </div>
 
       {msg && (
@@ -95,7 +104,7 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, o
                   <td className="px-6 py-4 text-slate-500">{new Date(snap.publishedAt).toLocaleString()}</td>
                   <td className="px-6 py-4 font-mono text-slate-400 truncate max-w-[180px]">{snap.snapshotHash}</td>
                   <td className="px-6 py-4 text-right">
-                    {!isCurrent && (
+                    {!isCurrent && canWrite && (
                       <button
                         onClick={() => handleRollback(snap.version)}
                         className="px-3 py-1.5 rounded-md border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"

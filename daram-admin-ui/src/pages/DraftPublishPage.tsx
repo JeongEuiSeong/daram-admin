@@ -14,9 +14,10 @@ interface DraftPublishProps {
   projectKey: string;
   envType: EnvironmentType;
   operator: string;
+  canWrite?: boolean;
 }
 
-export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envType, operator }) => {
+export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envType, operator, canWrite = true }) => {
   const [draft, setDraft] = useState<DraftEntity | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -117,11 +118,19 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900">설정 Draft & 거버넌스 배포 파이프라인</h2>
-        <p className="text-sm text-slate-500">
-          Draft 검증 → (PROD 승인 워크플로) → Immutable Snapshot Publish 과정을 관리합니다.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">설정 Draft & 거버넌스 배포 파이프라인</h2>
+          <p className="text-sm text-slate-500">
+            Draft 검증 → (PROD 승인 워크플로) → Immutable Snapshot Publish 과정을 관리합니다.
+          </p>
+        </div>
+        {!canWrite && (
+          <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+            <ShieldAlert size={14} className="text-amber-600" />
+            읽기 전용 모드 (배포/승인 권한 없음)
+          </span>
+        )}
       </div>
 
       {actionMsg && (
@@ -152,55 +161,57 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
             </div>
 
             {/* Pipeline Action Buttons */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleValidate}
-                className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
-              >
-                <Sparkles size={14} className="text-indigo-600" />
-                정적 검증 실행
-              </button>
-
-              {envType === 'PROD' && draft.status === 'VALIDATED' && (
+            {canWrite && (
+              <div className="flex items-center gap-2">
                 <button
-                  onClick={handleRequestApproval}
-                  className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+                  onClick={handleValidate}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Send size={14} />
-                  PROD 승인 요청
+                  <Sparkles size={14} className="text-indigo-600" />
+                  정적 검증 실행
                 </button>
-              )}
 
-              {envType === 'PROD' && draft.status === 'PENDING_APPROVAL' && (
-                <>
+                {envType === 'PROD' && draft.status === 'VALIDATED' && (
                   <button
-                    onClick={handleApprove}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+                    onClick={handleRequestApproval}
+                    className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
                   >
-                    <Check size={14} />
-                    승인 (Approve)
+                    <Send size={14} />
+                    PROD 승인 요청
                   </button>
-                  <button
-                    onClick={handleReject}
-                    className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
-                  >
-                    <X size={14} />
-                    반려 (Reject)
-                  </button>
-                </>
-              )}
+                )}
 
-              {((envType !== 'PROD' && (draft.status === 'VALIDATED' || draft.status === 'APPROVED')) ||
-                (envType === 'PROD' && draft.status === 'APPROVED')) && (
-                <button
-                  onClick={handlePublish}
-                  className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-indigo-500/20"
-                >
-                  <Send size={14} />
-                  불변 스냅샷 Publish
-                </button>
-              )}
-            </div>
+                {envType === 'PROD' && draft.status === 'PENDING_APPROVAL' && (
+                  <>
+                    <button
+                      onClick={handleApprove}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Check size={14} />
+                      승인 (Approve)
+                    </button>
+                    <button
+                      onClick={handleReject}
+                      className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <X size={14} />
+                      반려 (Reject)
+                    </button>
+                  </>
+                )}
+
+                {((envType !== 'PROD' && (draft.status === 'VALIDATED' || draft.status === 'APPROVED')) ||
+                  (envType === 'PROD' && draft.status === 'APPROVED')) && (
+                  <button
+                    onClick={handlePublish}
+                    className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-indigo-500/20"
+                  >
+                    <Send size={14} />
+                    불변 스냅샷 Publish
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {draft.validationError && (

@@ -1,6 +1,6 @@
 import React from 'react';
 import { EnvironmentType, Project } from '../types';
-import { Globe, UserCheck } from 'lucide-react';
+import { Globe } from 'lucide-react';
 
 interface HeaderProps {
   projects: Project[];
@@ -8,8 +8,6 @@ interface HeaderProps {
   onSelectProject: (proj: string) => void;
   selectedEnv: EnvironmentType;
   onSelectEnv: (env: EnvironmentType) => void;
-  operator: string;
-  onChangeOperator: (op: string) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -18,8 +16,6 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectProject,
   selectedEnv,
   onSelectEnv,
-  operator,
-  onChangeOperator,
 }) => {
   return (
     <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between shrink-0 shadow-sm">
@@ -68,23 +64,6 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             );
           })}
-        </div>
-      </div>
-
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2 text-xs bg-slate-100 text-slate-700 px-3 py-1.5 rounded-full border border-slate-200">
-          <UserCheck size={14} className="text-emerald-600" />
-          <span>작업자:</span>
-          <select
-            value={operator}
-            onChange={(e) => onChangeOperator(e.target.value)}
-            className="bg-transparent font-semibold text-slate-900 border-none focus:outline-none cursor-pointer"
-          >
-            <option value="admin">Platform Admin (admin)</option>
-            <option value="operator1">Operator (operator1)</option>
-            <option value="approver1">PROD Approver (approver1)</option>
-            <option value="viewer1">Viewer (viewer1)</option>
-          </select>
         </div>
       </div>
     </header>

@@ -401,6 +401,56 @@ public class AuthService {
         }
     }
 
+    @Transactional
+    public void deleteUser(Long userId, String operatorUsername) {
+        UserEntity operator = userRepository.findByUsername(operatorUsername)
+                .orElseThrow(() -> new IllegalArgumentException("관리자를 찾을 수 없습니다."));
+
+        if (operator.getRole() != RoleType.SUPER_ADMIN) {
+            throw new SecurityException("사용자 삭제는 최고 관리자(SUPER_ADMIN)만 수행할 수 있습니다.");
+        }
+
+        UserEntity targetUser = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("대상 사용자를 찾을 수 없습니다."));
+
+        if (operator.getId().equals(targetUser.getId())) {
+            throw new IllegalArgumentException("자기 자신의 계정은 삭제할 수 없습니다.");
+        }
+
+        sessionControlManager.removeSession(targetUser.getUsername());
+        userRepository.delete(targetUser);
+
+        auditLogService.logWithContext("DELETE_USER", "User", String.valueOf(userId), operatorUsername,
+                "Deleted user '" + targetUser.getUsername() + "'", null, null, null, "DELETE",
+                "/api/v1/auth/users/" + userId, 200, "{\"username\":\"" + targetUser.getUsername() + "\"}", null);
+    }
+
+    @Transactional
+    public void resetPassword(Long userId, String newPassword, String operatorUsername) {
+        UserEntity operator = userRepository.findByUsername(operatorUsername)
+                .orElseThrow(() -> new IllegalArgumentException("관리자를 찾을 수 없습니다."));
+
+        if (operator.getRole() != RoleType.SUPER_ADMIN) {
+            throw new SecurityException("비밀번호 초기화는 최고 관리자(SUPER_ADMIN)만 수행할 수 있습니다.");
+        }
+
+        UserEntity targetUser = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("대상 사용자를 찾을 수 없습니다."));
+
+        PasswordValidator.validate(newPassword, targetUser.getUsername());
+
+        targetUser.setPasswordHash(passwordEncoder.encode(newPassword));
+        targetUser.setPasswordChangedAt(Instant.now());
+        targetUser.setFailedLoginAttempts(0);
+        userRepository.save(targetUser);
+
+        sessionControlManager.removeSession(targetUser.getUsername());
+
+        auditLogService.logWithContext("RESET_PASSWORD", "User", String.valueOf(userId), operatorUsername,
+                "Password reset for user '" + targetUser.getUsername() + "'", null, null, null, "POST",
+                "/api/v1/auth/users/" + userId + "/reset-password", 200, null, null);
+    }
+
     private String extractClientIp(HttpServletRequest request) {
         String xf = request.getHeader("X-Forwarded-For");
         if (xf != null && !xf.isBlank()) {

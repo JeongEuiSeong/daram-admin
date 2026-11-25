@@ -135,21 +135,70 @@ export const App: React.FC = () => {
       );
     }
 
+    const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
+    const canWriteMenu = (menuCode: string): boolean => {
+      if (isSuperAdmin) return true;
+      const menu = currentUser.allowedMenus?.find((m) => m.menuCode === menuCode);
+      return menu ? Boolean(menu.canWrite) : false;
+    };
+
     switch (currentTab) {
       case 'dashboard':
         return <DashboardPage projectKey={selectedProject} envType={selectedEnv} />;
       case 'api-config':
-        return <ApiConfigPage projectKey={selectedProject} envType={selectedEnv} />;
+        return (
+          <ApiConfigPage
+            projectKey={selectedProject}
+            envType={selectedEnv}
+            canWrite={canWriteMenu('SYSTEM_API')}
+            operator={currentUser.username}
+          />
+        );
       case 'draft-publish':
-        return <DraftPublishPage projectKey={selectedProject} envType={selectedEnv} operator={currentUser.username} />;
+        return (
+          <DraftPublishPage
+            projectKey={selectedProject}
+            envType={selectedEnv}
+            operator={currentUser.username}
+            canWrite={canWriteMenu('DRAFT_PUBLISH')}
+          />
+        );
       case 'snapshots':
-        return <SnapshotsPage projectKey={selectedProject} envType={selectedEnv} operator={currentUser.username} />;
+        return (
+          <SnapshotsPage
+            projectKey={selectedProject}
+            envType={selectedEnv}
+            operator={currentUser.username}
+            canWrite={canWriteMenu('SNAPSHOTS')}
+          />
+        );
       case 'feature-flags':
-        return <FeatureFlagsPage projectKey={selectedProject} envType={selectedEnv} />;
+        return (
+          <FeatureFlagsPage
+            projectKey={selectedProject}
+            envType={selectedEnv}
+            canWrite={canWriteMenu('FEATURE_FLAGS')}
+            operator={currentUser.username}
+          />
+        );
       case 'system-policies':
-        return <SystemPoliciesPage projectKey={selectedProject} envType={selectedEnv} />;
+        return (
+          <SystemPoliciesPage
+            projectKey={selectedProject}
+            envType={selectedEnv}
+            canWrite={canWriteMenu('SYSTEM_POLICIES')}
+            operator={currentUser.username}
+          />
+        );
       case 'secrets':
-        return <SecretsPage projectKey={selectedProject} envType={selectedEnv} />;
+        return (
+          <SecretsPage
+            projectKey={selectedProject}
+            envType={selectedEnv}
+            canWrite={canWriteMenu('SECRETS')}
+            operator={currentUser.username}
+          />
+        );
       case 'monitoring':
         return <MonitoringPage projectKey={selectedProject} envType={selectedEnv} />;
       case 'test-console':
@@ -157,7 +206,12 @@ export const App: React.FC = () => {
       case 'audit-logs':
         return <AuditLogsPage />;
       case 'user-management':
-        return <UserManagementPage currentUsername={currentUser.username} />;
+        return (
+          <UserManagementPage
+            currentUsername={currentUser.username}
+            canWrite={currentUser.role === 'SUPER_ADMIN' || canWriteMenu('USER_MANAGEMENT')}
+          />
+        );
       default:
         return <DashboardPage projectKey={selectedProject} envType={selectedEnv} />;
     }
@@ -179,8 +233,6 @@ export const App: React.FC = () => {
           onSelectProject={setSelectedProject}
           selectedEnv={selectedEnv}
           onSelectEnv={setSelectedEnv}
-          operator={currentUser.username}
-          onChangeOperator={() => {}}
         />
 
         <main className="flex-1 overflow-y-auto p-6 md:p-8">

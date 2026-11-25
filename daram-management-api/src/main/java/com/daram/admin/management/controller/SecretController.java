@@ -44,6 +44,19 @@ public class SecretController {
                 refId, projectKey, envType, request.getSecretKey(), "DB_ENCRYPTED", "********"));
     }
 
+    @DeleteMapping("/{projectKey}/{envType}/{refId}")
+    public ResponseEntity<Void> deleteSecret(
+            @PathVariable("projectKey") String projectKey,
+            @PathVariable("envType") EnvironmentType envType,
+            @PathVariable("refId") String refId,
+            @RequestHeader(name = "X-Operator", defaultValue = "admin") String operator) {
+        secretRepository.findByRefId(refId).ifPresent(sec -> {
+            secretRepository.delete(sec);
+            auditLogService.log("DELETE_SECRET", "Secret", refId, operator, "Deleted secret key: " + sec.getSecretKey());
+        });
+        return ResponseEntity.noContent().build();
+    }
+
     @Data
     public static class CreateSecretRequest {
         private String secretKey;
