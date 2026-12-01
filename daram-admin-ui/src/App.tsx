@@ -16,7 +16,23 @@ import { MonitoringPage } from './pages/MonitoringPage';
 import { TestConsolePage } from './pages/TestConsolePage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { UserManagementPage } from './pages/UserManagementPage';
+import { BatchManagementPage } from './pages/BatchManagementPage';
 import { ShieldAlert } from 'lucide-react';
+
+const MENU_CODE_MAP: Record<NavTab, string> = {
+  'dashboard': 'DASHBOARD',
+  'api-config': 'SYSTEM_API',
+  'draft-publish': 'DRAFT_PUBLISH',
+  'snapshots': 'SNAPSHOTS',
+  'feature-flags': 'FEATURE_FLAGS',
+  'system-policies': 'SYSTEM_POLICIES',
+  'secrets': 'SECRETS',
+  'batches': 'BATCH_GOVERNANCE',
+  'monitoring': 'MONITORING',
+  'test-console': 'TEST_CONSOLE',
+  'audit-logs': 'AUDIT_LOGS',
+  'user-management': 'USER_MANAGEMENT',
+};
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<AuthSessionUser | null>(null);
@@ -57,20 +73,7 @@ export const App: React.FC = () => {
   // 화면 전환 시 금융권 화면 접근 감사로그(Page Access Log) 자동 전송
   const handleSelectTab = (tab: NavTab) => {
     setCurrentTab(tab);
-    const menuCodeMap: Record<NavTab, string> = {
-      'dashboard': 'DASHBOARD',
-      'api-config': 'SYSTEM_API',
-      'draft-publish': 'DRAFT_PUBLISH',
-      'snapshots': 'SNAPSHOTS',
-      'feature-flags': 'FEATURE_FLAGS',
-      'system-policies': 'SYSTEM_POLICIES',
-      'secrets': 'SECRETS',
-      'monitoring': 'MONITORING',
-      'test-console': 'TEST_CONSOLE',
-      'audit-logs': 'AUDIT_LOGS',
-      'user-management': 'USER_MANAGEMENT',
-    };
-    logPageAccess(menuCodeMap[tab] || 'UNKNOWN', `/${tab}`);
+    logPageAccess(MENU_CODE_MAP[tab] || 'UNKNOWN', `/${tab}`);
   };
 
   const handleLogout = async () => {
@@ -95,21 +98,7 @@ export const App: React.FC = () => {
   }
 
   // RBAC 화면 권한 검증: 사용자의 허용 메뉴 목록에 현재 탭이 포함되어 있는지 확인
-  const menuCodeMap: Record<NavTab, string> = {
-    'dashboard': 'DASHBOARD',
-    'api-config': 'SYSTEM_API',
-    'draft-publish': 'DRAFT_PUBLISH',
-    'snapshots': 'SNAPSHOTS',
-    'feature-flags': 'FEATURE_FLAGS',
-    'system-policies': 'SYSTEM_POLICIES',
-    'secrets': 'SECRETS',
-    'monitoring': 'MONITORING',
-    'test-console': 'TEST_CONSOLE',
-    'audit-logs': 'AUDIT_LOGS',
-    'user-management': 'USER_MANAGEMENT',
-  };
-
-  const targetCode = menuCodeMap[currentTab];
+  const targetCode = MENU_CODE_MAP[currentTab];
   const isAllowed = currentUser.role === 'SUPER_ADMIN' ||
     currentUser.allowedMenus?.some((m) => m.menuCode === targetCode);
 
@@ -197,6 +186,14 @@ export const App: React.FC = () => {
             envType={selectedEnv}
             canWrite={canWriteMenu('SECRETS')}
             operator={currentUser.username}
+          />
+        );
+      case 'batches':
+        return (
+          <BatchManagementPage
+            projectKey={selectedProject}
+            envType={selectedEnv}
+            canWrite={canWriteMenu('BATCH_GOVERNANCE')}
           />
         );
       case 'monitoring':

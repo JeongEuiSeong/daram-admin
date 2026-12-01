@@ -202,3 +202,54 @@ export interface PageAccessLog {
   sessionId?: string;
   createdAt: string;
 }
+
+export type BatchExecutionStatus =
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'STOPPED'
+  | 'SKIPPED_KILL_SWITCH'
+  | 'SKIPPED_LOCKED';
+
+export interface BatchExecutionSummary {
+  executionId: string;
+  jobKey: string;
+  triggerType: 'SCHEDULED' | 'MANUAL';
+  triggeredBy: string;
+  instanceId?: string;
+  paramsJson?: string;
+  status: BatchExecutionStatus;
+  processedCount: number;
+  successCount: number;
+  failCount: number;
+  errorMessage?: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface BatchJob {
+  id: number;
+  projectKey: string;
+  envType: EnvironmentType;
+  jobKey: string;
+  jobName: string;
+  description?: string;
+  cronExpression?: string;
+  enabled: boolean;
+  allowConcurrent: boolean;
+  defaultParamsJson?: string;
+  configVersion: number;
+  workerRegistered: boolean;
+  workerAlive: boolean;
+  lastWorkerSeenAt?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+  currentLockOwner?: string;
+  lastExecution?: BatchExecutionSummary;
+}
+
+export interface CronPreviewResponse {
+  valid: boolean;
+  message: string;
+  nextExecutionTimes: string[];
+}

@@ -18,4 +18,13 @@ public class DaramSdkProperties {
     private long telemetryFlushIntervalMs = 3000L;
     private String telemetryChannel = "http"; // "http" (로컬/기본값) 또는 "kafka" (운영용)
     private String kafkaTopic = "daram-telemetry-events";
+    private BatchProperties batch = new BatchProperties();
+
+    @Data
+    public static class BatchProperties {
+        private boolean enabled = true;
+        private long syncIntervalMs = 5000L;
+        private long commandPollIntervalMs = 3000L;
+        private long lockTtlSeconds = 300L;
+    }
 }

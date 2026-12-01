@@ -365,3 +365,141 @@ export async function fetchPageAccessLogs(page = 0, size = 30): Promise<PageAcce
   const data = await res.json();
   return Array.isArray(data?.content) ? data.content : [];
 }
+
+// ==================== Batch Governance APIs ====================
+
+export async function fetchBatchJobs(projectKey: string, envType: EnvironmentType) {
+  const res = await fetch(`${API_BASE}/batches/${projectKey}/${envType}`, { credentials: 'include' });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+export async function createBatchJob(
+  projectKey: string,
+  envType: EnvironmentType,
+  payload: {
+    jobKey: string;
+    jobName: string;
+    description?: string;
+    cronExpression?: string;
+    enabled?: boolean;
+    allowConcurrent?: boolean;
+    defaultParamsJson?: string;
+  }
+) {
+  const res = await fetch(`${API_BASE}/batches/${projectKey}/${envType}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '배치 잡 등록 실패' }));
+    throw new Error(err.message || '배치 잡 등록 실패');
+  }
+  return res.json();
+}
+
+export async function updateBatchJob(
+  projectKey: string,
+  envType: EnvironmentType,
+  jobKey: string,
+  payload: {
+    jobName: string;
+    description?: string;
+    cronExpression?: string;
+    allowConcurrent?: boolean;
+    defaultParamsJson?: string;
+  }
+) {
+  const res = await fetch(`${API_BASE}/batches/${projectKey}/${envType}/${encodeURIComponent(jobKey)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '배치 잡 수정 실패' }));
+    throw new Error(err.message || '배치 잡 수정 실패');
+  }
+  return res.json();
+}
+
+export async function toggleBatchJob(projectKey: string, envType: EnvironmentType, jobKey: string, reason?: string) {
+  const res = await fetch(`${API_BASE}/batches/${projectKey}/${envType}/${encodeURIComponent(jobKey)}/toggle`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Kill-Switch 전환 실패' }));
+    throw new Error(err.message || 'Kill-Switch 전환 실패');
+  }
+  return res.json();
+}
+
+export async function deleteBatchJob(projectKey: string, envType: EnvironmentType, jobKey: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/batches/${projectKey}/${envType}/${encodeURIComponent(jobKey)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '배치 잡 삭제 실패' }));
+    throw new Error(err.message || '배치 잡 삭제 실패');
+  }
+}
+
+export async function triggerBatchJob(
+  projectKey: string,
+  envType: EnvironmentType,
+  jobKey: string,
+  paramsJson?: string,
+  reason?: string
+) {
+  const res = await fetch(`${API_BASE}/batches/${projectKey}/${envType}/${encodeURIComponent(jobKey)}/trigger`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ paramsJson, reason }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '수동 실행 요청 실패' }));
+    throw new Error(err.message || '수동 실행 요청 실패');
+  }
+  return res.json();
+}
+
+export async function stopBatchExecution(projectKey: string, envType: EnvironmentType, executionId: string) {
+  const res = await fetch(
+    `${API_BASE}/batches/${projectKey}/${envType}/executions/${encodeURIComponent(executionId)}/stop`,
+    { method: 'POST', credentials: 'include' }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: '강제 중단 요청 실패' }));
+    throw new Error(err.message || '강제 중단 요청 실패');
+  }
+  return res.json();
+}
+
+export async function fetchBatchExecutions(projectKey: string, envType: EnvironmentType, jobKey?: string, limit = 30) {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (jobKey) query.set('jobKey', jobKey);
+  const res = await fetch(`${API_BASE}/batches/${projectKey}/${envType}/executions?${query.toString()}`, {
+    credentials: 'include',
+  });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+export async function previewCron(cron: string) {
+  const res = await fetch(`${API_BASE}/batches/cron-preview?cron=${encodeURIComponent(cron)}`, {
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    return { valid: false, message: 'Cron 검증 API 오류', nextExecutionTimes: [] };
+  }
+  return res.json();
+}

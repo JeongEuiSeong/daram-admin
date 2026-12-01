@@ -1,0 +1,75 @@
+package com.daram.admin.management.domain;
+
+import com.daram.admin.common.enums.BatchExecutionStatus;
+import com.daram.admin.common.enums.BatchTriggerType;
+import com.daram.admin.common.enums.EnvironmentType;
+import jakarta.persistence.*;
+import lombok.*;
+
+import java.time.Instant;
+
+@Entity
+@Table(name = "batch_job_executions")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class BatchJobExecutionEntity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "execution_id", nullable = false, unique = true, length = 64)
+    private String executionId;
+
+    @Column(name = "project_key", nullable = false, length = 64)
+    private String projectKey;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "env_type", nullable = false, length = 32)
+    private EnvironmentType envType;
+
+    @Column(name = "job_key", nullable = false, length = 128)
+    private String jobKey;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "trigger_type", nullable = false, length = 32)
+    private BatchTriggerType triggerType;
+
+    @Column(name = "triggered_by", nullable = false, length = 64)
+    private String triggeredBy;
+
+    @Column(name = "instance_id", length = 128)
+    private String instanceId;
+
+    @Column(name = "params_json", columnDefinition = "TEXT")
+    private String paramsJson;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 32)
+    private BatchExecutionStatus status;
+
+    @Column(name = "processed_count", nullable = false)
+    @Builder.Default
+    private long processedCount = 0L;
+
+    @Column(name = "success_count", nullable = false)
+    @Builder.Default
+    private long successCount = 0L;
+
+    @Column(name = "fail_count", nullable = false)
+    @Builder.Default
+    private long failCount = 0L;
+
+    @Column(name = "error_message", columnDefinition = "TEXT")
+    private String errorMessage;
+
+    @Column(name = "started_at", nullable = false)
+    @Builder.Default
+    private Instant startedAt = Instant.now();
+
+    @Column(name = "finished_at")
+    private Instant finishedAt;
+}

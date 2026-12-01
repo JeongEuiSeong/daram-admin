@@ -14,7 +14,7 @@
 flowchart TB
     subgraph ClientLayer ["Client & Management Plane"]
         AdminUI["Admin Web Console (React / Vite)"]
-        MgmtAPI["Daram Management API (:8080)<br/>- RBAC & Audit Log<br/>- 2FA OTP & Financial Security<br/>- Configuration / Policy Sync"]
+        MgmtAPI["Daram Management API (:8080)<br/>- RBAC & Audit Log<br/>- 2FA OTP & Financial Security<br/>- Configuration / Policy / Batch Control"]
         H2DB[(File-based H2 Database<br/>daramdb.mv.db)]
     end
 
@@ -24,6 +24,7 @@ flowchart TB
             IdempAspect["@Idempotent Guard<br/>(SpEL / Header Lock / Cache Hit)"]
             SagaEng["SagaCoordinator<br/>(Action & LIFO Compensate Engine)"]
             OutboxPub["Transactional Outbox<br/>(JdbcOutboxStore / Relay Scheduler)"]
+            BatchCoord["@DaramBatchJob Coordinator<br/>(Dynamic Cron / Central DB Lock)"]
             ResilExec["Resilience Executor<br/>(CircuitBreaker / Retry / Bulkhead)"]
             SyncClient["ConfigSyncClient<br/>(Local Snapshot Fallback)"]
         end
@@ -65,6 +66,7 @@ flowchart TB
 | **감사 로그** | **화면 접근 & 데이터 변경 Diff 감사로그** | AOP / Interceptor, JSON Diff, Async Logging | 침해 사고 또는 데이터 위변조 발생 시 추적을 위한 화면 접근 이력 및 변경 전/후 상세 데이터 추적성(Traceability) 확보 |
 | **회복 탄력성** | **적응형 서킷 브레이커 & 재시도** | Resilience4j (CircuitBreaker, Retry, Bulkhead) | 외부 연동 서비스(PG, 알림 등) 장애 시 시스템 전체로 장애가 전파되는 연쇄 폭포(Cascading Failure) 현상 차단 |
 | **형상 관리** | **피처 플래그 & 런타임 정책 동기화** | Polling Client, Local Snapshot Store, Fallback Cache | 무중단 릴리즈, 카나리 배포, 긴급 Kill-Switch 기능 및 관리 서버 장애 시에도 로컬 디스크 스냅샷으로 영구 가용성 확보 |
+| **배치 거버넌스** | **분산 배치 동적 스케줄 & 중앙 DB 락 제어** | `@DaramBatchJob`, Dynamic `CronTrigger`, Central DB Lock, Pull Command Queue | Control Plane DB를 원천(Source of Truth)으로 배치명·설명·Cron 스케줄을 무중단 동적 변경하고, 다중 워커 환경에서 중앙 DB 분산 락으로 중복 실행 방지 및 Pull 방식 수동 실행·강제 중단·감사 추적 통합 제공 |
 
 ---
 
@@ -152,6 +154,31 @@ flowchart TB
 
 ---
 
+### 3.3. 분산 배치 거버넌스 & 동적 스케줄링 (Control Plane ↔ SDK Worker)
+
+#### 1) Control Plane / Execution Plane 분리 및 Strict DB-First 메타데이터 관리
+- **존재 이유 (Problem & Why):**
+  - 관리 API 서버(`:8080`) 내부에서 대용량 정산·정리 배치를 직접 실행하면 CPU/메모리 경합으로 콘솔 전체에 장애가 전파됩니다. 또한 스케줄(`cron`)이나 설명을 워커 코드에 하드코딩하면 주기 변경 시마다 애플리케이션 재빌드/재배포가 필요합니다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **역할 분리:** 실제 비즈니스 배치 연산은 비즈니스 워커(`sample-receiver-service` 등)가 수행하고, Management API와 Admin UI는 메타데이터·스케줄·명령 큐·실행 이력·분산 락만 관장하는 컨트롤 플레인으로 분리했습니다.
+  - **Strict DB-First (B안):** 워커 코드의 `@DaramBatchJob(key = "...")`에는 오직 식별 키만 선언하며, 배치명(`jobName`)·설명(`description`)·실행 주기(`cronExpression`)·활성 여부(`enabled`)는 오직 DB(`batch_jobs`)에서만 관리합니다. DB에 선등록되지 않은 워커 핸들러는 자동 생성하거나 실행하지 않아 미인가 배치 유입을 원천 차단합니다.
+  - **동적 Cron 재스케줄링:** 관리자가 Admin UI에서 Spring 6필드 Cron을 검증·저장하면 `configVersion`이 증가하고, SDK 워커(`DaramBatchCoordinator`)가 5초 주기로 변경을 감지해 기존 `ScheduledFuture.cancel(false)` 후 새 `CronTrigger`로 무중단 재등록합니다.
+
+#### 2) Pull 기반 수동 트리거·중단 & 중앙 DB 분산 락
+- **존재 이유 (Problem & Why):**
+  - 오토스케일링·사설망 환경에서는 관리 서버가 개별 워커 IP를 직접 호출(Push)하기 어렵고, 다중 워커 인스턴스가 동일한 Cron 또는 수동 실행 요청을 동시에 수행하면 중복 정산·데이터 오염 사고가 발생합니다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **Pull Command Queue (`batch_trigger_commands`):** 관리자가 수동 실행(`RUN`) 또는 안전 중단(`STOP`)을 요청하면 큐에 `PENDING` 상태로 적재되고, 워커들이 3초 주기로 원자적 선점 쿼리(`claimCommandAtomically`)를 호출해 **단 1개 인스턴스만** 명령을 할당받습니다.
+  - **중앙 DB 분산 락 (`batch_distributed_locks`):** `BatchDistributedLockRepository`가 `JdbcTemplate` 기반 원자적 `UPDATE`/`INSERT` 경합으로 락을 제어하여 동시 실행을 차단하며, `STOP` 명령 시 `DaramBatchContext.requestStop()`으로 실행 중인 루프를 안전하게 중단(Graceful Stop)합니다.
+- **적용 기술 및 라이브러리 (Tech Stack):**
+  - Spring `ThreadPoolTaskScheduler`, Spring `CronExpression` / `CronTrigger`, `JdbcTemplate` Atomic Locking, Flyway V3 (`batch_jobs`, `batch_trigger_commands`, `batch_job_executions`, `batch_distributed_locks`), React TypeScript.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - **TTL 기반 좀비 락/실행 회수:** 락 만료 시간(`locked_until`) 및 주기적 정리 스케줄러(`cleanupExpiredLocksAndStaleCommands`)를 두어 워커 비정상 종료(`kill -9`) 시 영구 데드락에 빠지지 않고 자동 실패(`Worker Lost`) 및 락 해제를 수행합니다.
+  - **Kill-Switch 오클릭 방지 2단계 안전장치:** `ACTIVE → KILLED` 전환 시 원클릭 즉시 중단을 차단하고 전용 확인 모달을 통해 **중단 사유 필수 입력**(백엔드 검증 및 `audit_logs` 기록) + **Job Key 직접 타이핑 확인**을 거치도록 강제하며, 중지된 배치가 존재할 경우 상단에 지속 경고 배너를 노출합니다.
+  - **Control Plane 단절 대비:** Management API 통신 실패 시 워커는 기존 캐시된 스케줄을 유지하며, `@PreDestroy` 훅으로 종료 시 보유 락을 즉시 반납합니다.
+
+---
+
 ## 4. 기술 스택 & 아키텍처 의사결정 (Tech Stack & ADR)
 
 | 구분 | 기술 스택 | 선정 이유 |
@@ -163,13 +190,14 @@ flowchart TB
 | **Database Access** | Spring Data JDBC / JdbcTemplate | JPA 영속성 컨텍스트 오버헤드 없이 명확하고 예측 가능한 쿼리 수행 및 아웃박스 트랜잭션 원자성 보장 |
 | **Resilience & Fault Tolerance** | Resilience4j (CircuitBreaker, Retry, Bulkhead) | Spring Cloud Netflix Hystrix의 Deprecated에 따른 모던 표준 라이브러리 채택 |
 | **Frontend** | React 18, Vite, TypeScript | 빠른 HMR 개발 생산성 및 타입 안정성 확보 |
+| **Batch Governance** | Control Plane Pull Command Queue & Central DB Lock | 방화벽·오토스케일링 환경 친화적 Pull 명령 선점, DB 원천 동적 Cron 재스케줄링, 별도 Redis 없이도 멀티 워커 중복 실행 차단 보장 |
 | **Build & CI** | Maven Multi-Module | `daram-common`, `daram-management-api`, `daram-sdk-spring-boot-starter`, `daram-test-agent` 간의 의존성 분리 및 독립 배포 구조 |
 
 ---
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 18개 테스트 시나리오 **100% Pass**
+- **전체 단위/통합 테스트:** 총 **41개** 테스트 시나리오 **100% Pass** (`daram-common` 6개, `daram-management-api` 14개, `daram-sdk-spring-boot-starter` 20개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui` 클린 빌드 통과
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -189,3 +217,5 @@ flowchart TB
   1. `IdempotentAspectTest`: SpEL 키 추출, 동시 요청 409 Conflict 차단, 캐시된 이전 200 응답 즉시 복원, 실패 시 락 해제
   2. `JdbcOutboxStoreTest`: 비즈니스 트랜잭션 롤백 시 아웃박스 이벤트 원자적 롤백 증명, PENDING 탐색, 재시도 초과 FAILED 격리
   3. `SagaCoordinatorTest`: 3단계 파이프라인 정상 완결 및 3단계 실패 시 완료된 1, 2단계의 LIFO 역순 자동 롤백 증명
+  4. `BatchGovernanceServiceTest`: Strict DB-first(미등록 워커 키 무시 및 DB 메타데이터 보존), Cron 표현식 유효성 검증 및 `configVersion` 증가, 중앙 DB 분산 락 경합 차단(`inst-A` vs `inst-B`), 다중 워커 중 단일 인스턴스 원자적 Command Claim, Kill-Switch 중단 사유 필수 검증 테스트
+  5. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
