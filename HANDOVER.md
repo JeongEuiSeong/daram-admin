@@ -57,6 +57,15 @@
   - 실행 도중 예외 발생 시 완료된 이전 단계들을 역순(LIFO)으로 자동 보상 롤백.
 - **실무 검증:** `sample-receiver-service`에 주문 결제 API(`/api/sample/orders/checkout`) 연동 및 8080/8081/3000 E2E 실시간 검증 완료.
 
+### 3) 분산 배치 거버넌스 & Kill-Switch 안전장치 (Control Plane ↔ SDK Worker)
+- **Strict DB-First 배치 마스터 & 동적 Cron 재스케줄링:**
+  - 워커 코드는 `@DaramBatchJob(key = "...")` 식별자만 선언하고 `name`/`description`/`cron`/`enabled`는 DB(`batch_jobs`)가 원천 관리. 미등록 워커 키 자동 생성 차단.
+  - Admin UI에서 Cron 변경 시 문법 검증 + 다음 실행 시각 미리보기 + `configVersion` 증가, 워커(`DaramBatchCoordinator`)가 5초 주기 폴링으로 재배포 없이 `CronTrigger` 교체.
+- **Pull 기반 수동 실행/중단 & 중앙 DB 분산 락:**
+  - `batch_trigger_commands` 원자적 선점(`claimCommandAtomically`) 및 `batch_distributed_locks` 중앙 DB 락으로 다중 워커 중복 실행 원천 차단.
+- **Kill-Switch 2단계 오클릭 방지 안전장치:**
+  - `ACTIVE → KILLED` 전환 시 중단 사유 필수 입력(감사 로그 기록) + `jobKey` 직접 타이핑 재확인 모달 + 상단 지속 경고 배너 적용.
+
 ---
 
 ## 📌 5. 기술 스택 & 개발 환경 스펙
@@ -76,3 +85,10 @@
    - Admin UI 실시간 서킷 상태 관제 대시보드 및 비상 원클릭 수동 강제 차단(Force Open) / 강제 복구(Force Close) 거버넌스 API
 2. **4단계: 외부 연동 Mock & 카오스 시뮬레이터**
    - PG사, SMS 알림 등 외부 시스템 연동 시 가상 지연(Latency), 간헐적 500 에러를 인젝션하여 회복탄력성 테스트 지원
+3. **멀티 타깃 웹훅(Webhook) 고도화 백로그 (2026-12-01 논의)**
+   - **배경:** 고객 요청을 DB에 저장한 뒤 **여러 대의 외부/파트너 서버로 결과를 안정적으로 전파(웹훅)**해야 하는 요구사항 대응.
+   - **현재 구조 기반 1차 고도화 방향 (Outbox Row 분리 + `PartnerApiClient` 연동):**
+     - 한 번에 여러 서버로 묶어 보내지 않고(부분 실패 시 중복 전송 방지), 수신처(`destinationTopic` / 타깃 API ID)별로 `daram_outbox_events` 행(Row)을 쪼개서 원자적 저장하여 서버별 성공/실패/재시도를 완벽히 독립 격리.
+     - `WebhookOutboxDispatcher`(`OutboxMessageDispatcher` 구현체)를 추가해 각 수신처에 등록된 `PartnerApiClient`(서킷 브레이커, 인증 시크릿, 타임아웃, 텔레메트리) 경유 HTTP 웹훅 전송 및 HMAC 서명(`X-Webhook-Signature`) 지원.
+     - 장애 서버로 인한 HOL Blocking(직렬 순차 대기) 방지를 위해 `OutboxRelayScheduler`의 수신처별 격리/병렬 디스패치 개선 및 Outbox on/off 프로퍼티(`daram.sdk.outbox.enabled`) 추가.
+   - **대규모 확장 방향:** 수신처가 수십~수백 곳 이상으로 증가할 경우 기존 `KafkaOutboxMessageDispatcher` + 컨슈머 그룹별 Fan-out 구조로 전환.
