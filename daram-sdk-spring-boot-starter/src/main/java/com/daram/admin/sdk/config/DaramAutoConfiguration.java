@@ -2,6 +2,8 @@ package com.daram.admin.sdk.config;
 
 import com.daram.admin.sdk.auth.DaramAuthProvider;
 import com.daram.admin.sdk.auth.SdkSecretResolver;
+import com.daram.admin.sdk.batch.DaramBatchClient;
+import com.daram.admin.sdk.batch.DaramBatchCoordinator;
 import com.daram.admin.sdk.cache.LocalSnapshotStore;
 import com.daram.admin.sdk.client.PartnerApiClient;
 import com.daram.admin.sdk.flag.FeatureFlagClient;
@@ -197,5 +199,24 @@ public class DaramAutoConfiguration {
             ObjectMapper daramObjectMapper) {
         return new PartnerApiClient(
                 localSnapshotStore, daramResilienceExecutor, daramAuthProvider, sdkSecretResolver, telemetryClient, daramObjectMapper);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "daram.sdk.batch", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public DaramBatchClient daramBatchClient(DaramSdkProperties properties) {
+        return new DaramBatchClient(properties);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "daram.sdk.batch", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public DaramBatchCoordinator daramBatchCoordinator(
+            DaramBatchClient daramBatchClient,
+            DaramSdkProperties properties,
+            ObjectMapper daramObjectMapper,
+            ObjectProvider<ConfigurationSyncClient> syncClientProvider) {
+        return new DaramBatchCoordinator(
+                daramBatchClient, properties, daramObjectMapper, syncClientProvider.getIfAvailable());
     }
 }

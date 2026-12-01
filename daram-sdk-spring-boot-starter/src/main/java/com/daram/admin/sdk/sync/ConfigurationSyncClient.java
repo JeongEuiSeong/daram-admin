@@ -32,6 +32,10 @@ public class ConfigurationSyncClient {
                 .build();
     }
 
+    public String getInstanceId() {
+        return instanceId;
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     public void onStartup() {
         log.info("Daram SDK initialized. Instance ID: {}", instanceId);

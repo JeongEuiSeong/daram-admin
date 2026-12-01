@@ -13,6 +13,7 @@ import {
   Users,
   LogOut,
   ShieldCheck,
+  Clock,
 } from 'lucide-react';
 import { AuthSessionUser } from '../types';
 
@@ -24,6 +25,7 @@ export type NavTab =
   | 'feature-flags'
   | 'system-policies'
   | 'secrets'
+  | 'batches'
   | 'monitoring'
   | 'test-console'
   | 'audit-logs'
@@ -45,6 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, curre
     { id: 'feature-flags', menuCode: 'FEATURE_FLAGS', label: 'Feature Flags', icon: <Flag size={18} /> },
     { id: 'system-policies', menuCode: 'SYSTEM_POLICIES', label: 'System Policies', icon: <Sliders size={18} /> },
     { id: 'secrets', menuCode: 'SECRETS', label: '시크릿 참조 관리', icon: <KeyRound size={18} /> },
+    { id: 'batches', menuCode: 'BATCH_GOVERNANCE', label: '배치 거버넌스 (Batch)', icon: <Clock size={18} /> },
     { id: 'monitoring', menuCode: 'MONITORING', label: 'API 모니터링 & 페이로드', icon: <Activity size={18} /> },
     { id: 'test-console', menuCode: 'TEST_CONSOLE', label: 'API 테스트 콘솔', icon: <Terminal size={18} /> },
     { id: 'audit-logs', menuCode: 'AUDIT_LOGS', label: '감사 및 접근 이력', icon: <ShieldAlert size={18} /> },
