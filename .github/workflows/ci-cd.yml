@@ -1,0 +1,157 @@
+name: Daram Admin CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      ui: ${{ steps.filter.outputs.ui }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            api:
+              - 'pom.xml'
+              - 'daram-common/**'
+              - 'daram-management-api/**'
+            ui:
+              - 'daram-admin-ui/**'
+
+  build-api:
+    needs: detect-changes
+    if: github.event_name == 'workflow_dispatch' || needs.detect-changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Set short SHA
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Run unit & integration tests
+        run: ./mvnw -pl daram-management-api -am test
+
+      - name: Build and push ARM64 image via Jib
+        if: github.event_name != 'pull_request'
+        run: |
+          ./mvnw -pl daram-management-api -am package -DskipTests \
+            com.google.cloud.tools:jib-maven-plugin:3.5.2:build \
+            -Dimage.tag="sha-${SHORT_SHA}" \
+            -Djib.to.auth.username="${{ github.actor }}" \
+            -Djib.to.auth.password="${{ secrets.GITHUB_TOKEN }}"
+
+  build-ui:
+    needs: detect-changes
+    if: github.event_name == 'workflow_dispatch' || needs.detect-changes.outputs.ui == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: daram-admin-ui/package-lock.json
+
+      - name: Set short SHA
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Typecheck & build UI
+        working-directory: daram-admin-ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up QEMU
+        if: github.event_name != 'pull_request'
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        if: github.event_name != 'pull_request'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ARM64 UI image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: daram-admin-ui
+          file: daram-admin-ui/Dockerfile
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/jeongeuiseong/daram-admin-ui:sha-${{ env.SHORT_SHA }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  update-gitops:
+    needs: [build-api, build-ui]
+    concurrency:
+      group: gitops-lab
+      cancel-in-progress: false
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request' &&
+      (needs.build-api.result == 'success' || needs.build-ui.result == 'success') &&
+      needs.build-api.result != 'failure' && needs.build-ui.result != 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout daram-gitops
+        uses: actions/checkout@v4
+        with:
+          repository: JeongEuiSeong/daram-gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: daram-gitops
+
+      - name: Update image tags in overlays/lab
+        run: |
+          TAG="sha-${GITHUB_SHA::7}"
+          export TAG
+          cd daram-gitops/apps/daram-admin/overlays/lab
+          if [ "${{ needs.build-api.result }}" = "success" ]; then
+            yq -i '(.images[] | select(.name == "ghcr.io/jeongeuiseong/daram-management-api") | .newTag) = strenv(TAG)' kustomization.yaml
+          fi
+          if [ "${{ needs.build-ui.result }}" = "success" ]; then
+            yq -i '(.images[] | select(.name == "ghcr.io/jeongeuiseong/daram-admin-ui") | .newTag) = strenv(TAG)' kustomization.yaml
+          fi
+          cat kustomization.yaml
+
+      - name: Commit and push GitOps update
+        working-directory: daram-gitops
+        run: |
+          TAG="sha-${GITHUB_SHA::7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add apps/daram-admin/overlays/lab/kustomization.yaml
+            git commit -m "chore(lab): deploy daram-admin ${TAG}"
+            git pull --rebase origin main
+            git push origin main
+          else
+            echo "No manifest changes to commit."
+          fi

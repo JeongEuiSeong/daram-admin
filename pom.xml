@@ -27,6 +27,7 @@
         <resilience4j.version>2.2.0</resilience4j.version>
         <jjwt.version>0.12.6</jjwt.version>
         <lombok.version>1.18.34</lombok.version>
+        <jib.skip>true</jib.skip>
     </properties>
 
     <dependencyManagement>
@@ -111,6 +112,14 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.5.2</version>
+                </plugin>
+                <plugin>
+                    <groupId>com.google.cloud.tools</groupId>
+                    <artifactId>jib-maven-plugin</artifactId>
+                    <version>3.5.2</version>
+                    <configuration>
+                        <skip>${jib.skip}</skip>
+                    </configuration>
                 </plugin>
             </plugins>
         </pluginManagement>

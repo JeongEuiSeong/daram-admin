@@ -67,6 +67,7 @@ flowchart TB
 | **회복 탄력성** | **적응형 서킷 브레이커 & 재시도** | Resilience4j (CircuitBreaker, Retry, Bulkhead) | 외부 연동 서비스(PG, 알림 등) 장애 시 시스템 전체로 장애가 전파되는 연쇄 폭포(Cascading Failure) 현상 차단 |
 | **형상 관리** | **피처 플래그 & 런타임 정책 동기화** | Polling Client, Local Snapshot Store, Fallback Cache | 무중단 릴리즈, 카나리 배포, 긴급 Kill-Switch 기능 및 관리 서버 장애 시에도 로컬 디스크 스냅샷으로 영구 가용성 확보 |
 | **배치 거버넌스** | **분산 배치 동적 스케줄 & 중앙 DB 락 제어** | `@DaramBatchJob`, Dynamic `CronTrigger`, Central DB Lock, Pull Command Queue | Control Plane DB를 원천(Source of Truth)으로 배치명·설명·Cron 스케줄을 무중단 동적 변경하고, 다중 워커 환경에서 중앙 DB 분산 락으로 중복 실행 방지 및 Pull 방식 수동 실행·강제 중단·감사 추적 통합 제공 |
+| **인프라 & 배포** | **Kubernetes(k3s) ARM64 컨테이너화 & 자동 스케일링** | Maven Jib (`linux/arm64`), Private GHCR, Spring `k8s` Profile, Traefik Gateway API (`HTTPRoute`), HPA v2 | Docker 데몬 없는 불변 OCI 이미지 빌드(Jib), Non-root·리소스 제한·AppArmor 대응, DB(`node01`)와 워커 노드 분리 스케줄링, Gateway API 라우팅 및 CPU 기반 오토스케일링(HPA) 구현 |
 
 ---
 
@@ -179,6 +180,22 @@ flowchart TB
 
 ---
 
+### 3.4. Kubernetes(k3s) 기반 무중단 컨테이너 배포 및 트래픽·오토스케일링 아키텍처
+
+#### 1) Docker-less OCI 이미지 빌드 및 환경 프로파일 분리
+- **존재 이유 (Problem & Why):**
+  - 로컬 개발(H2 파일 DB)과 클러스터 운영(PostgreSQL 17) 환경의 불일치를 제거하고, 로컬 Docker 데몬 없이도 재현 가능한 `linux/arm64` OCI 컨테이너 이미지를 Private GHCR에 안전하게 배포해야 합니다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **Maven Jib (`jib-maven-plugin`):** `eclipse-temurin:17-jre-jammy` (`linux/arm64`) 베이스 위에 의존성/리소스/클래스 레이어를 분리 패키징하고 Non-root UID(`1000:1000`)로 실행되도록 구성했습니다.
+  - **프로파일 분리 (`application-k8s.yml`):** `SPRING_PROFILES_ACTIVE=k8s` 활성화 시 클러스터 내부 PostgreSQL(`postgres.lab:5432/appdb`)로 전환되며, 민감정보(`SPRING_DATASOURCE_*`, `DARAM_SECRET_MASTER_KEY`, `DARAM_SECURITY_JWT_SECRET`)와 GHCR 인증(`imagePullSecrets: ghcr-secret`)은 Kubernetes Secret으로 주입합니다.
+- **적용 기술 및 라이브러리 (Tech Stack):**
+  - `jib-maven-plugin` 3.5.2, Private GHCR, Spring Boot `k8s` Profile, Kubernetes `Deployment` / `ClusterIP Service` / `Secret`, Traefik Gateway API (`HelmChartConfig`, `HTTPRoute`), `HorizontalPodAutoscaler` (`autoscaling/v2`).
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - **Probe 3단계 분리 & Graceful Shutdown:** JVM 콜드 스타트/Flyway 마이그레이션 중 조기 재시작을 막기 위해 `startupProbe`를 분리하고, `readinessProbe`/`livenessProbe`와 `server.shutdown: graceful`(유예 30초)로 롤링 업데이트 시 트래픽 유실을 방지합니다.
+  - **메모리 OOM & 노드 경합 격리:** `-XX:MaxRAMPercentage=75.0`과 `requests 256Mi / limits 512Mi`를 적용하고, `nodeAffinity`(`node01` 제외) 및 `podAntiAffinity`로 DB 노드와 애플리케이션 워커 노드(`node02`, `node03`) 간 리소스 경합을 격리했습니다. (Ubuntu/k3s 환경 시그널 차단에 대비해 컨테이너 `appArmorProfile: Unconfined` 적용)
+
+---
+
 ## 4. 기술 스택 & 아키텍처 의사결정 (Tech Stack & ADR)
 
 | 구분 | 기술 스택 | 선정 이유 |
@@ -191,7 +208,8 @@ flowchart TB
 | **Resilience & Fault Tolerance** | Resilience4j (CircuitBreaker, Retry, Bulkhead) | Spring Cloud Netflix Hystrix의 Deprecated에 따른 모던 표준 라이브러리 채택 |
 | **Frontend** | React 18, Vite, TypeScript | 빠른 HMR 개발 생산성 및 타입 안정성 확보 |
 | **Batch Governance** | Control Plane Pull Command Queue & Central DB Lock | 방화벽·오토스케일링 환경 친화적 Pull 명령 선점, DB 원천 동적 Cron 재스케줄링, 별도 Redis 없이도 멀티 워커 중복 실행 차단 보장 |
-| **Build & CI** | Maven Multi-Module | `daram-common`, `daram-management-api`, `daram-sdk-spring-boot-starter`, `daram-test-agent` 간의 의존성 분리 및 독립 배포 구조 |
+| **Build & CI** | Maven Multi-Module, GitHub Actions | `daram-common`, `daram-management-api`, `daram-sdk-spring-boot-starter`, `daram-test-agent` 의존성 분리 및 `main` 머지 시 변경 감지 테스트·ARM64 빌드·GitOps 레포 자동 태그 갱신 CI/CD 구현 |
+| **Container & Orchestration** | Maven Jib, Private GHCR, k3s, Traefik Gateway API, ArgoCD, HPA v2 | 로컬 Docker 데몬 없는 ARM64 OCI 이미지 빌드, `ingress-nginx` 은퇴에 따른 표준 Gateway API(`HTTPRoute`) 라우팅, GitOps Pull 자동 배포(ArgoCD) 및 CPU 기반 오토스케일링 구현 |
 
 ---
 
@@ -219,3 +237,9 @@ flowchart TB
   3. `SagaCoordinatorTest`: 3단계 파이프라인 정상 완결 및 3단계 실패 시 완료된 1, 2단계의 LIFO 역순 자동 롤백 증명
   4. `BatchGovernanceServiceTest`: Strict DB-first(미등록 워커 키 무시 및 DB 메타데이터 보존), Cron 표현식 유효성 검증 및 `configVersion` 증가, 중앙 DB 분산 락 경합 차단(`inst-A` vs `inst-B`), 다중 워커 중 단일 인스턴스 원자적 Command Claim, Kill-Switch 중단 사유 필수 검증 테스트
   5. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
+- **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
+  1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
+  2. **PostgreSQL 17(`postgres.lab:5432/appdb`) 연동 & 노드 분산 배치:** Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 및 API 메모리 `255Mi` 사용 확인.
+  3. **Traefik Gateway API(`HTTPRoute`) 통합 라우팅 & HPA v2 구성:** `kube-system/traefik-gateway`(`allowedRoutes: All`)에서 최장 경로 매칭(Longest-Prefix)으로 `/`·`/dashboard` $\rightarrow$ `daram-admin-ui`(`200 text/html`), `/actuator/health/readiness` $\rightarrow$ `200 {"status":"UP"}`, `/api/v1/projects` $\rightarrow$ `401 UNAUTHORIZED` 라우팅 검증 완료.
+  4. **ArgoCD GitOps 컨트롤 플레인 구축 & SSOT 레포 분리:** `argocd` 네임스페이스 설치(7개 컴포넌트 `1/1 Running`), Traefik Gateway API 기반 UI 노출(`argocd.192.168.64.101.nip.io`, `200 OK`, `/api` 경로 우선순위 충돌 해결), 전용 Private GitOps 레포(`JeongEuiSeong/daram-gitops`) 분리 및 Kustomize(`apps/daram-admin/base` + `overlays/lab`) 7종 리소스 연결, HPA 충돌 방지용 `ignoreDifferences`(`/spec/replicas`) 적용 후 **`Synced / Healthy`** 상태 검증 완료.
+  5. **GitHub Actions CI/CD 자동화 (Merge $\rightarrow$ Test/Build $\rightarrow$ GitOps Deploy):** `.github/workflows/ci-cd.yml`을 통해 PR 단계 자동 테스트 검증 및 `main` 머지 시 변경 모듈(`api`/`ui`) 감지 $\rightarrow$ ARM64 이미지 빌드·GHCR Push(`sha-<commit>`) $\rightarrow$ `daram-gitops` Kustomize 이미지 태그 자동 갱신 커밋 $\rightarrow$ ArgoCD Auto-Sync 롤링 배포 파이프라인 구축.
