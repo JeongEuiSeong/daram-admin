@@ -187,7 +187,7 @@ flowchart TB
   - 로컬 개발(H2 파일 DB)과 클러스터 운영(PostgreSQL 17) 환경의 불일치를 제거하고, 로컬 Docker 데몬 없이도 재현 가능한 `linux/arm64` OCI 컨테이너 이미지를 Private GHCR에 안전하게 배포해야 합니다.
 - **설계 및 해결 방식 (Architecture & How):**
   - **Maven Jib (`jib-maven-plugin`):** `eclipse-temurin:17-jre-jammy` (`linux/arm64`) 베이스 위에 의존성/리소스/클래스 레이어를 분리 패키징하고 Non-root UID(`1000:1000`)로 실행되도록 구성했습니다.
-  - **프로파일 분리 (`application-k8s.yml`):** `SPRING_PROFILES_ACTIVE=k8s` 활성화 시 클러스터 내부 PostgreSQL(`postgres.lab:5432/appdb`)로 전환되며, 민감정보(`SPRING_DATASOURCE_*`, `DARAM_SECRET_MASTER_KEY`, `DARAM_SECURITY_JWT_SECRET`)와 GHCR 인증(`imagePullSecrets: ghcr-secret`)은 Kubernetes Secret으로 주입합니다.
+  - **프로파일 분리 (`application-k8s.yml`):** `SPRING_PROFILES_ACTIVE=k8s` 활성화 시 클러스터 내부 PostgreSQL 전용 데이터베이스(`postgres.lab:5432/daram_admin`, 최소 권한 계정 `daram_user`)로 전환되며, 민감정보(`SPRING_DATASOURCE_*`, `DARAM_SECRET_MASTER_KEY`, `DARAM_SECURITY_JWT_SECRET`)와 GHCR 인증(`imagePullSecrets: ghcr-secret`)은 Kubernetes Secret으로 주입합니다.
 - **적용 기술 및 라이브러리 (Tech Stack):**
   - `jib-maven-plugin` 3.5.2, Private GHCR, Spring Boot `k8s` Profile, Kubernetes `Deployment` / `ClusterIP Service` / `Secret`, Traefik Gateway API (`HelmChartConfig`, `HTTPRoute`), `HorizontalPodAutoscaler` (`autoscaling/v2`).
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
@@ -239,7 +239,7 @@ flowchart TB
   5. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
-  2. **PostgreSQL 17(`postgres.lab:5432/appdb`) 연동 & 노드 분산 배치:** Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 및 API 메모리 `255Mi` 사용 확인.
+  2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.
   3. **Traefik Gateway API(`HTTPRoute`) 통합 라우팅 & HPA v2 구성:** `kube-system/traefik-gateway`(`allowedRoutes: All`)에서 최장 경로 매칭(Longest-Prefix)으로 `/`·`/dashboard` $\rightarrow$ `daram-admin-ui`(`200 text/html`), `/actuator/health/readiness` $\rightarrow$ `200 {"status":"UP"}`, `/api/v1/projects` $\rightarrow$ `401 UNAUTHORIZED` 라우팅 검증 완료.
   4. **ArgoCD GitOps 컨트롤 플레인 구축 & SSOT 레포 분리:** `argocd` 네임스페이스 설치(7개 컴포넌트 `1/1 Running`), Traefik Gateway API 기반 UI 노출(`argocd.192.168.64.101.nip.io`, `200 OK`, `/api` 경로 우선순위 충돌 해결), 전용 Private GitOps 레포(`JeongEuiSeong/daram-gitops`) 분리 및 Kustomize(`apps/daram-admin/base` + `overlays/lab`) 7종 리소스 연결, HPA 충돌 방지용 `ignoreDifferences`(`/spec/replicas`) 적용 후 **`Synced / Healthy`** 상태 검증 완료.
   5. **GitHub Actions CI/CD 자동화 (Merge $\rightarrow$ Test/Build $\rightarrow$ GitOps Deploy):** `.github/workflows/ci-cd.yml`을 통해 PR 단계 자동 테스트 검증 및 `main` 머지 시 변경 모듈(`api`/`ui`) 감지 $\rightarrow$ ARM64 이미지 빌드·GHCR Push(`sha-<commit>`) $\rightarrow$ `daram-gitops` Kustomize 이미지 태그 자동 갱신 커밋 $\rightarrow$ ArgoCD Auto-Sync 롤링 배포 파이프라인 구축.
