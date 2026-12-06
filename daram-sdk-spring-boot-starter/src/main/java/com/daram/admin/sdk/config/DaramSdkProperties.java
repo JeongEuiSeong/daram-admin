@@ -26,5 +26,10 @@ public class DaramSdkProperties {
         private long syncIntervalMs = 5000L;
         private long commandPollIntervalMs = 3000L;
         private long lockTtlSeconds = 300L;
+        /**
+         * 실행 중 하트비트 주기: 분산 락 TTL 연장 + 진행률(RUNNING) 보고.
+         * lockTtlSeconds 보다 충분히 짧아야 장시간 실행 중 락이 만료되지 않는다.
+         */
+        private long heartbeatIntervalMs = 60000L;
     }
 }

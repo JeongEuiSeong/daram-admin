@@ -32,6 +32,7 @@ class DaramBatchCoordinatorTest {
     void setUp() {
         DaramSdkProperties props = new DaramSdkProperties();
         props.setProjectKey("sample-service");
+        props.getBatch().setHeartbeatIntervalMs(50L);
         props.setEnvType(EnvironmentType.DEV);
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
@@ -156,8 +157,77 @@ class DaramBatchCoordinatorTest {
                 java.util.Map.entry("저장 건수", 12L));
     }
 
+    @Test
+    @DisplayName("장시간 실행 중에는 하트비트로 락을 연장하고 진행률(RUNNING)을 보고하며, 종료 보고 이후에는 하트비트가 멈춘다")
+    void testHeartbeatRenewsLockAndReportsProgressDuringLongRun() throws Exception {
+        stubClient.configs = List.of(BatchConfigSyncDto.builder()
+                .projectKey("sample-service")
+                .envType(EnvironmentType.DEV)
+                .jobKey("long-job")
+                .jobName("장시간 잡")
+                .enabled(true)
+                .allowConcurrent(false)
+                .configVersion(1L)
+                .build());
+        coordinator.syncAndReschedule();
+
+        TestSampleWorker worker = ctx.getBean(TestSampleWorker.class);
+        Thread runner = new Thread(() ->
+                coordinator.executeInternal("long-job", BatchTriggerType.MANUAL, "admin", "cmd-long", "{}"));
+        runner.start();
+
+        assertThat(worker.longJobStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline
+                && (stubClient.lockCalls.get() < 3 || progressReports().isEmpty())) {
+            Thread.sleep(20);
+        }
+        worker.releaseLongJob.countDown();
+        runner.join(5000);
+
+        // 최초 획득 1회 + 연장 2회 이상
+        assertThat(stubClient.lockCalls.get()).isGreaterThanOrEqualTo(3);
+
+        List<BatchExecutionReportRequest> progress = progressReports();
+        assertThat(progress).isNotEmpty();
+        assertThat(progress.get(0).getSuccessCount()).isEqualTo(7);
+        assertThat(progress.get(0).getMetrics()).containsEntry("수신 건수", 700L);
+        assertThat(progress.get(0).getFinishedAt()).isNull();
+
+        int reportsAtFinish;
+        synchronized (stubClient.reports) {
+            BatchExecutionReportRequest last = stubClient.reports.get(stubClient.reports.size() - 1);
+            assertThat(last.getStatus()).isEqualTo(BatchExecutionStatus.COMPLETED);
+            reportsAtFinish = stubClient.reports.size();
+        }
+        int lockCallsAtFinish = stubClient.lockCalls.get();
+        Thread.sleep(200);
+        assertThat(stubClient.reports).hasSize(reportsAtFinish);
+        assertThat(stubClient.lockCalls.get()).isEqualTo(lockCallsAtFinish);
+    }
+
+    /** RUNNING 상태로 진행률(처리 건수 > 0)을 담은 하트비트 보고 */
+    private List<BatchExecutionReportRequest> progressReports() {
+        synchronized (stubClient.reports) {
+            return stubClient.reports.stream()
+                    .filter(r -> r.getStatus() == BatchExecutionStatus.RUNNING && r.getSuccessCount() > 0)
+                    .toList();
+        }
+    }
+
     @Component
     static class TestSampleWorker {
+        final java.util.concurrent.CountDownLatch longJobStarted = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch releaseLongJob = new java.util.concurrent.CountDownLatch(1);
+
+        @DaramBatchJob(key = "long-job")
+        public void runLongJob(DaramBatchContext context) throws InterruptedException {
+            context.addCounts(7, 0);
+            context.addMetric("수신 건수", 700);
+            longJobStarted.countDown();
+            releaseLongJob.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+
         final AtomicInteger runCount = new AtomicInteger(0);
 
         @DaramBatchJob(key = "test-job")
@@ -172,7 +242,8 @@ class DaramBatchCoordinatorTest {
 
     static class StubBatchClient extends DaramBatchClient {
         List<BatchConfigSyncDto> configs = List.of();
-        final List<BatchExecutionReportRequest> reports = new ArrayList<>();
+        final List<BatchExecutionReportRequest> reports = java.util.Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger lockCalls = new AtomicInteger();
         boolean lockAcquired = true;
         String lockOwner = "self";
 
@@ -196,6 +267,7 @@ class DaramBatchCoordinatorTest {
 
         @Override
         public BatchLockResponse tryAcquireLock(String lockKey, String instanceId, long ttlSeconds) {
+            lockCalls.incrementAndGet();
             return BatchLockResponse.builder()
                     .acquired(lockAcquired)
                     .lockKey(lockKey)

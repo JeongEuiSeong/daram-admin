@@ -76,4 +76,8 @@ public class BatchJobExecutionEntity {
 
     @Column(name = "finished_at")
     private Instant finishedAt;
+
+    /** 워커가 마지막으로 보고(시작/진행률 하트비트/종료)한 시각. Worker Lost 판정 기준 */
+    @Column(name = "last_heartbeat_at")
+    private Instant lastHeartbeatAt;
 }

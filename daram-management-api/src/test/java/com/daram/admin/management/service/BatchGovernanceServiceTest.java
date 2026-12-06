@@ -163,4 +163,81 @@ class BatchGovernanceServiceTest {
                 java.util.Map.entry("수신 건수", 1466L),
                 java.util.Map.entry("저장 건수", 1453L));
     }
+
+    @Autowired
+    private com.daram.admin.management.repository.BatchJobExecutionRepository executionRepository;
+
+    private com.daram.admin.common.model.BatchExecutionReportRequest.BatchExecutionReportRequestBuilder runningReport(String execId) {
+        return com.daram.admin.common.model.BatchExecutionReportRequest.builder()
+                .executionId(execId)
+                .projectKey("sample-service")
+                .envType(EnvironmentType.DEV)
+                .jobKey("daily-settlement")
+                .triggerType(com.daram.admin.common.enums.BatchTriggerType.MANUAL)
+                .triggeredBy("admin")
+                .instanceId("inst-hb")
+                .status(com.daram.admin.common.enums.BatchExecutionStatus.RUNNING);
+    }
+
+    @Test
+    @DisplayName("장시간 실행이라도 최근 하트비트가 있으면 락이 없어도 Worker Lost 로 실패 처리하지 않는다")
+    void testRecentHeartbeatPreventsWorkerLost() {
+        batchGovernanceService.reportExecution(runningReport("exec-hb-alive")
+                .startedAt(java.time.Instant.now().minus(java.time.Duration.ofMinutes(30)))
+                .build());
+        // 하트비트 없이 오래된 실행 (워커 사망)
+        batchGovernanceService.reportExecution(runningReport("exec-hb-dead")
+                .startedAt(java.time.Instant.now().minus(java.time.Duration.ofMinutes(30)))
+                .build());
+        var dead = executionRepository.findByExecutionId("exec-hb-dead").orElseThrow();
+        dead.setLastHeartbeatAt(java.time.Instant.now().minus(java.time.Duration.ofMinutes(15)));
+        executionRepository.save(dead);
+
+        batchGovernanceService.cleanupExpiredLocksAndStaleCommands();
+
+        assertThat(executionRepository.findByExecutionId("exec-hb-alive").orElseThrow().getStatus())
+                .isEqualTo(com.daram.admin.common.enums.BatchExecutionStatus.RUNNING);
+        var reaped = executionRepository.findByExecutionId("exec-hb-dead").orElseThrow();
+        assertThat(reaped.getStatus()).isEqualTo(com.daram.admin.common.enums.BatchExecutionStatus.FAILED);
+        assertThat(reaped.getErrorMessage()).startsWith("Worker Lost");
+    }
+
+    @Test
+    @DisplayName("진행률 하트비트(RUNNING)는 처리 건수/지표를 갱신하고, Worker Lost 오판은 복구하되 정상 종료 상태는 덮어쓰지 않는다")
+    void testRunningHeartbeatUpdatesProgressAndRespectsTerminalStatus() {
+        batchGovernanceService.reportExecution(runningReport("exec-hb-progress").build());
+
+        // 진행률 보고
+        batchGovernanceService.reportExecution(runningReport("exec-hb-progress")
+                .processedCount(120).successCount(118).failCount(2)
+                .metrics(new java.util.LinkedHashMap<>(java.util.Map.of("수신 건수", 5000L)))
+                .build());
+        var progress = batchGovernanceService.listExecutions("sample-service", EnvironmentType.DEV, "daily-settlement", 50)
+                .stream().filter(e -> "exec-hb-progress".equals(e.getExecutionId())).findFirst().orElseThrow();
+        assertThat(progress.getStatus()).isEqualTo(com.daram.admin.common.enums.BatchExecutionStatus.RUNNING);
+        assertThat(progress.getProcessedCount()).isEqualTo(120);
+        assertThat(progress.getMetrics()).containsEntry("수신 건수", 5000L);
+
+        // Worker Lost 로 오판된 실행에 하트비트가 도착하면 RUNNING 으로 복구
+        var entity = executionRepository.findByExecutionId("exec-hb-progress").orElseThrow();
+        entity.setStatus(com.daram.admin.common.enums.BatchExecutionStatus.FAILED);
+        entity.setErrorMessage(BatchGovernanceService.WORKER_LOST_MESSAGE);
+        entity.setFinishedAt(java.time.Instant.now());
+        executionRepository.save(entity);
+
+        batchGovernanceService.reportExecution(runningReport("exec-hb-progress").processedCount(130).build());
+        var revived = executionRepository.findByExecutionId("exec-hb-progress").orElseThrow();
+        assertThat(revived.getStatus()).isEqualTo(com.daram.admin.common.enums.BatchExecutionStatus.RUNNING);
+        assertThat(revived.getErrorMessage()).isNull();
+        assertThat(revived.getFinishedAt()).isNull();
+
+        // 정상 종료 후 늦게 도착한 하트비트는 무시
+        batchGovernanceService.reportExecution(runningReport("exec-hb-progress")
+                .status(com.daram.admin.common.enums.BatchExecutionStatus.COMPLETED)
+                .processedCount(200).finishedAt(java.time.Instant.now()).build());
+        batchGovernanceService.reportExecution(runningReport("exec-hb-progress").processedCount(150).build());
+        var done = executionRepository.findByExecutionId("exec-hb-progress").orElseThrow();
+        assertThat(done.getStatus()).isEqualTo(com.daram.admin.common.enums.BatchExecutionStatus.COMPLETED);
+        assertThat(done.getProcessedCount()).isEqualTo(200);
+    }
 }

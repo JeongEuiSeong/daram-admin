@@ -11,7 +11,7 @@
 ## 2. 빌드 및 전체 테스트 실행
 
 ```bash
-# 1. 플랫폼 핵심 4개 모듈 클린 빌드 + 단위/통합 테스트 (46개 테스트 전원 실행)
+# 1. 플랫폼 핵심 4개 모듈 클린 빌드 + 단위/통합 테스트 (49개 테스트 전원 실행)
 ./mvnw clean install
 
 # 2. 샘플 비즈니스/배치 서비스 패키징 (~/.m2 에 install된 SDK 사용)
@@ -97,6 +97,7 @@ daram:
       sync-interval-ms: 5000
       command-poll-interval-ms: 3000
       lock-ttl-seconds: 300
+      heartbeat-interval-ms: 60000 # 실행 중 락 TTL 연장 + 진행률 보고 주기 (lock-ttl 보다 충분히 짧게)
 ```
 
 ### 5.2. 분산 멱등성 + Saga + Outbox 사용 예

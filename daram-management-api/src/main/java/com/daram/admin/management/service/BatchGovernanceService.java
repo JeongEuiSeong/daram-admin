@@ -42,6 +42,11 @@ public class BatchGovernanceService {
             new com.fasterxml.jackson.core.type.TypeReference<>() {};
 
     private static final long WORKER_ALIVE_THRESHOLD_SECONDS = 45L;
+    /** 마지막 하트비트 이후 이 시간 동안 신호가 없고 락도 없으면 Worker Lost 로 판정 */
+    static final Duration WORKER_LOST_TIMEOUT = Duration.ofMinutes(10);
+    static final String WORKER_LOST_PREFIX = "Worker Lost";
+    public static final String WORKER_LOST_MESSAGE =
+            WORKER_LOST_PREFIX + ": 실행 중 워커 하트비트가 끊기고 분산 락이 만료되어 자동 실패 처리되었습니다.";
 
     /**
      * Admin UI: 프로젝트/환경별 배치 잡 목록 및 최근 실행 상태 조회
@@ -486,6 +491,18 @@ public class BatchGovernanceService {
                         .startedAt(report.getStartedAt() != null ? report.getStartedAt() : Instant.now())
                         .build());
 
+        boolean heartbeat = report.getStatus() == BatchExecutionStatus.RUNNING;
+        if (heartbeat && entity.getId() != null && entity.getStatus() != BatchExecutionStatus.RUNNING) {
+            if (!isWorkerLost(entity)) {
+                // 정상 종료 보고 뒤 늦게 도착한 하트비트는 무시 (종료 상태를 RUNNING 으로 되돌리지 않음)
+                return;
+            }
+            // Worker Lost 로 오판된 실행에서 하트비트가 도착 = 워커 생존 → RUNNING 으로 복구
+            log.info("[Batch Governance] Execution {} revived from Worker Lost by heartbeat", entity.getExecutionId());
+            entity.setFinishedAt(null);
+        }
+
+        entity.setLastHeartbeatAt(Instant.now());
         entity.setStatus(report.getStatus());
         entity.setProcessedCount(report.getProcessedCount());
         entity.setSuccessCount(report.getSuccessCount());
@@ -526,15 +543,20 @@ public class BatchGovernanceService {
             log.info("[Batch Governance] Purged {} expired distributed locks", purgedLocks);
         }
 
-        // 10분 이상 RUNNING인데 해당 락이 이미 해제/만료되었다면 워커 비정상 종료(Worker Lost)로 간주해 정리
-        Instant staleCutoff = Instant.now().minus(Duration.ofMinutes(10));
+        // 마지막 하트비트 이후 10분 이상 신호가 없고 락도 해제/만료되었다면 워커 비정상 종료(Worker Lost)로 간주해 정리.
+        // (시작 시각 기준으로 판정하면 하트비트를 보내며 정상 진행 중인 장시간 실행까지 실패 처리되는 문제가 있었음)
+        Instant staleCutoff = Instant.now().minus(WORKER_LOST_TIMEOUT);
         List<BatchJobExecutionEntity> staleRuns = executionRepository.findByStatusAndStartedAtBefore(
                 BatchExecutionStatus.RUNNING, staleCutoff);
         for (BatchJobExecutionEntity exec : staleRuns) {
+            Instant lastSignal = exec.getLastHeartbeatAt() != null ? exec.getLastHeartbeatAt() : exec.getStartedAt();
+            if (lastSignal.isAfter(staleCutoff)) {
+                continue;
+            }
             String lockKey = buildLockKey(exec.getProjectKey(), exec.getEnvType(), exec.getJobKey());
             if (lockRepository.findCurrentOwner(lockKey) == null) {
                 exec.setStatus(BatchExecutionStatus.FAILED);
-                exec.setErrorMessage("Worker Lost: 실행 중 워커 응답 및 분산 락이 만료되어 자동 실패 처리되었습니다.");
+                exec.setErrorMessage(WORKER_LOST_MESSAGE);
                 exec.setFinishedAt(Instant.now());
                 executionRepository.save(exec);
             }
@@ -552,6 +574,12 @@ public class BatchGovernanceService {
         } catch (Exception e) {
             throw new IllegalArgumentException("유효하지 않은 Spring 6필드 Cron 표현식입니다: " + trimmed + " (" + e.getMessage() + ")");
         }
+    }
+
+    private static boolean isWorkerLost(BatchJobExecutionEntity entity) {
+        return entity.getStatus() == BatchExecutionStatus.FAILED
+                && entity.getErrorMessage() != null
+                && entity.getErrorMessage().startsWith(WORKER_LOST_PREFIX);
     }
 
     private String buildLockKey(String projectKey, EnvironmentType envType, String jobKey) {

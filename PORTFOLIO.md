@@ -69,6 +69,7 @@ flowchart TB
 | **형상 관리** | **피처 플래그 & 런타임 정책 동기화** | Polling Client, Local Snapshot Store, Fallback Cache | 무중단 릴리즈, 카나리 배포, 긴급 Kill-Switch 기능 및 관리 서버 장애 시에도 로컬 디스크 스냅샷으로 영구 가용성 확보 |
 | **배치 거버넌스** | **분산 배치 동적 스케줄 & 중앙 DB 락 제어** | `@DaramBatchJob`, Dynamic `CronTrigger`, Central DB Lock, Pull Command Queue | Control Plane DB를 원천(Source of Truth)으로 배치명·설명·Cron 스케줄을 무중단 동적 변경하고, 다중 워커 환경에서 중앙 DB 분산 락으로 중복 실행 방지 및 Pull 방식 수동 실행·강제 중단·감사 추적 통합 제공 |
 | **배치 거버넌스** | **배치 실행 업무 지표(Custom Metrics) 보고** | `DaramBatchContext.addMetric()`, 순서 보존 `LinkedHashMap`, Flyway V4 `metrics_json`, React Metric Chips | 성공/실패 카운트가 처리 단위(예: 252개 시군구) 기준이라 실제 수집·저장 레코드 규모를 알 수 없어, 운영자가 "252건 = 목 데이터"로 오인하는 문제를 잡이 직접 보고한 업무 지표(수신/저장 건수)를 실행 이력에 함께 노출해 해결 |
+| **배치 거버넌스** | **실행 하트비트(락 TTL 연장 + 진행률 보고) & 하트비트 기반 Worker Lost 판정** | `ThreadPoolTaskScheduler.scheduleAtFixedRate`, 본인 락 원자적 연장(`UPDATE ... WHERE owner = ?`), Flyway V5 `last_heartbeat_at` | 락 TTL(300초)이 실행 중 갱신되지 않아, 2만 건 규모 백필처럼 10분을 넘는 정상 실행이 "Worker Lost"로 오판·FAILED 처리되고 콘솔에서는 진행 여부를 알 수 없던 문제를 주기적 락 연장·진행률 보고와 "마지막 생존 신호" 기준 판정으로 해결 |
 | **인프라 & 배포** | **Kubernetes(k3s) ARM64 컨테이너화 & 자동 스케일링** | Maven Jib (`linux/arm64`), Private GHCR, Spring `k8s` Profile, Traefik Gateway API (`HTTPRoute`), HPA v2 | Docker 데몬 없는 불변 OCI 이미지 빌드(Jib), Non-root·리소스 제한·AppArmor 대응, DB(`node01`)와 워커 노드 분리 스케줄링, Gateway API 라우팅 및 CPU 기반 오토스케일링(HPA) 구현 |
 
 ---
@@ -176,7 +177,7 @@ flowchart TB
 - **적용 기술 및 라이브러리 (Tech Stack):**
   - Spring `ThreadPoolTaskScheduler`, Spring `CronExpression` / `CronTrigger`, `JdbcTemplate` Atomic Locking, Flyway V3 (`batch_jobs`, `batch_trigger_commands`, `batch_job_executions`, `batch_distributed_locks`), React TypeScript.
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
-  - **TTL 기반 좀비 락/실행 회수:** 락 만료 시간(`locked_until`) 및 주기적 정리 스케줄러(`cleanupExpiredLocksAndStaleCommands`)를 두어 워커 비정상 종료(`kill -9`) 시 영구 데드락에 빠지지 않고 자동 실패(`Worker Lost`) 및 락 해제를 수행합니다.
+  - **TTL 기반 좀비 락/실행 회수:** 락 만료 시간(`locked_until`) 및 주기적 정리 스케줄러(`cleanupExpiredLocksAndStaleCommands`)를 두어 워커 비정상 종료(`kill -9`) 시 영구 데드락에 빠지지 않고 자동 실패(`Worker Lost`) 및 락 해제를 수행합니다. 판정 기준은 시작 시각이 아니라 마지막 하트비트 시각입니다(3.3.3 참고).
   - **Kill-Switch 오클릭 방지 2단계 안전장치:** `ACTIVE → KILLED` 전환 시 원클릭 즉시 중단을 차단하고 전용 확인 모달을 통해 **중단 사유 필수 입력**(백엔드 검증 및 `audit_logs` 기록) + **Job Key 직접 타이핑 확인**을 거치도록 강제하며, 중지된 배치가 존재할 경우 상단에 지속 경고 배너를 노출합니다.
   - **Control Plane 단절 대비:** Management API 통신 실패 시 워커는 기존 캐시된 스케줄을 유지하며, `@PreDestroy` 훅으로 종료 시 보유 락을 즉시 반납합니다.
 
@@ -207,6 +208,19 @@ flowchart TB
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
   - 하위 호환: 지표를 보내지 않는 기존 워커는 `null`로 처리되어 UI에 표시되지 않으며, 구버전 Control Plane은 미지 필드를 무시하므로 SDK·API 배포 순서와 무관하게 안전.
   - 실패 실행도 실패 시점까지 누적된 지표를 보고하여 부분 처리 규모 파악 가능, JSON 직렬화/역직렬화 실패는 경고 로그 후 지표만 생략(실행 이력 저장은 유지).
+
+### 3.3.3. 장시간 배치 실행 하트비트 (락 TTL 연장 + 진행률 보고)
+- **존재 이유 (Problem & Why):** SDK가 실행 시작 시 한 번만 분산 락(TTL 300초)을 획득하고 실행 중에는 연장하지 않았습니다. Control Plane의 정리 스케줄러는 "시작 후 10분 경과 + 락 없음"을 Worker Lost로 판정했기 때문에, 실거래가 24개월 백필(약 6천 회 외부 호출, 20분 이상)처럼 **정상적으로 진행 중인 장시간 실행이 FAILED로 오판**되었습니다. 또 실행 중에는 처리 건수가 0으로만 보여 운영자가 "길어지는 것인지, 멈춘 것인지"를 콘솔에서 판단할 수 없었고, 락이 만료되는 순간 다른 인스턴스가 같은 잡을 중복 실행할 위험도 있었습니다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **SDK 하트비트:** 실행마다 `ExecutionHeartbeat`를 `scheduleAtFixedRate`(기본 60초, `daram.sdk.batch.heartbeat-interval-ms`)로 등록해 ① 보유 락을 본인 소유 조건의 원자적 UPDATE로 TTL 연장 ② 현재 처리/성공/실패 건수와 업무 지표를 `RUNNING` 상태로 보고합니다.
+  - **종료 경합 차단:** `beat()`와 `stop()`을 같은 모니터로 동기화하고 최종 보고 **직전에** 하트비트를 멈춥니다. 그래서 COMPLETED 보고 뒤에 늦은 RUNNING 보고가 도착해 상태를 되돌리는 일이 구조적으로 없습니다.
+  - **Control Plane 판정 기준 변경:** `batch_job_executions.last_heartbeat_at`(Flyway V5)을 모든 보고 시점에 갱신하고, Worker Lost 판정을 "마지막 생존 신호 후 10분 무응답 + 락 없음"으로 바꿨습니다. 이제 락이 없는 동시 실행 허용 잡(`allowConcurrent`)도 하트비트로 생존을 증명합니다.
+  - **상태 전이 가드:** 정상 종료(COMPLETED/STOPPED 등) 이후 도착한 RUNNING 보고는 무시합니다. 반대로 Worker Lost로 오판된 실행에 하트비트가 도착하면 RUNNING으로 **자가 복구**합니다(오류 메시지·종료 시각 초기화).
+- **적용 기술 (Tech Stack):** Spring `ThreadPoolTaskScheduler`, JDBC 원자적 조건부 UPDATE 기반 DB 락, Flyway, JPA.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - 하트비트 실패(네트워크 단절, 락 연장 실패)는 경고 로그만 남기고 다음 주기에 재시도합니다. 잡 실행 자체는 중단하지 않습니다.
+  - 워커 프로세스가 실제로 죽으면 하트비트가 멈춥니다. 그 뒤 TTL 만료와 10분 무응답이 겹치면 기존처럼 Worker Lost로 회수되고 락이 해제되어 데드락이 없습니다.
+  - 하위 호환: 구버전 SDK(하트비트 없음)는 `last_heartbeat_at`이 시작 시각으로 채워져 기존 판정과 동일하게 동작합니다. `heartbeat-interval-ms <= 0`이면 기능을 끌 수 있습니다.
 
 ### 3.4. Kubernetes(k3s) 기반 무중단 컨테이너 배포 및 트래픽·오토스케일링 아키텍처
 
@@ -243,7 +257,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **46개** 테스트 시나리오 **100% Pass** (`daram-common` 6개, `daram-management-api` 18개, `daram-sdk-spring-boot-starter` 21개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui` 클린 빌드 통과
+- **전체 단위/통합 테스트:** 총 **49개** 테스트 시나리오 **100% Pass** (`daram-common` 6개, `daram-management-api` 20개, `daram-sdk-spring-boot-starter` 22개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui` 클린 빌드 통과
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -266,7 +280,8 @@ flowchart TB
   4. `BatchGovernanceServiceTest`: Strict DB-first(미등록 워커 키 무시 및 DB 메타데이터 보존), Cron 표현식 유효성 검증 및 `configVersion` 증가, 중앙 DB 분산 락 경합 차단(`inst-A` vs `inst-B`), 다중 워커 중 단일 인스턴스 원자적 Command Claim, Kill-Switch 중단 사유 필수 검증 테스트
   5. `DaramBatchCoordinatorTest` / `BatchGovernanceServiceTest` (업무 지표): 잡이 기록한 `addMetric` 지표의 순서 보존 누적·완료 보고 포함, Control Plane `metrics_json` 저장 및 실행 이력 조회 노출 검증
   6. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
-  7. `DaramManagementApiTests` (연동 계약): Admin UI가 저장하는 인증/시크릿/헤더 Draft JSON의 무손실 역직렬화, 비표준 인증 값(`NONE`) 거부, 시스템 단위 `secretReference` 미존재 Ref 정적 검증 차단
+  7. `DaramBatchCoordinatorTest` / `BatchGovernanceServiceTest` (실행 하트비트): 장시간 실행 중 락 연장(최초 획득 + 연장 2회 이상)·진행률 RUNNING 보고, 종료 보고 이후 하트비트 정지(경합 없음), 최근 하트비트가 있으면 시작 30분 경과·락 부재여도 Worker Lost 미판정, 무응답 실행만 회수, Worker Lost 오판 실행의 하트비트 자가 복구, 정상 종료 후 늦은 RUNNING 보고 무시 검증
+  8. `DaramManagementApiTests` (연동 계약): Admin UI가 저장하는 인증/시크릿/헤더 Draft JSON의 무손실 역직렬화, 비표준 인증 값(`NONE`) 거부, 시스템 단위 `secretReference` 미존재 Ref 정적 검증 차단
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.

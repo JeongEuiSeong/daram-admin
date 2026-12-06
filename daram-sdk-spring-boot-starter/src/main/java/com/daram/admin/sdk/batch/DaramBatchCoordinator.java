@@ -26,6 +26,7 @@ import org.springframework.scheduling.support.CronTrigger;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
@@ -38,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   재배포 없이 동적으로 Cron 스케줄을 추가/변경/중단(Reschedule)합니다.
  * - 다중 인스턴스 환경에서 중앙 DB 락(/api/v1/sync/batch/locks)을 통해 중복 실행을 원천 차단합니다.
  * - 관리 콘솔의 수동 실행(RUN) / 강제 중단(STOP) 명령을 Pull 방식으로 수신하여 실행합니다.
+ * - 실행 중에는 하트비트로 락 TTL 을 연장하고 진행률(RUNNING)을 보고해, 장시간 실행이 Worker Lost 로 오판되지 않게 합니다.
  */
 @Slf4j
 public class DaramBatchCoordinator implements ApplicationContextAware {
@@ -320,9 +322,11 @@ public class DaramBatchCoordinator implements ApplicationContextAware {
                 executionId, jobKey, triggerType, triggeredBy, effectiveParams, objectMapper);
         activeContexts.put(executionId, ctx);
 
+        ExecutionHeartbeat heartbeat = null;
         try {
             report(executionId, commandId, jobKey, triggerType, triggeredBy, effectiveParams,
                     BatchExecutionStatus.RUNNING, 0, 0, 0, null, startedAt, null);
+            heartbeat = startHeartbeat(ctx, commandId, effectiveParams, startedAt, lockAcquired ? lockKey : null);
 
             log.info("[Daram Batch] Starting job '{}' (execId={}, trigger={}, by={})",
                     jobKey, executionId, triggerType, triggeredBy);
@@ -333,6 +337,7 @@ public class DaramBatchCoordinator implements ApplicationContextAware {
                 handler.method().invoke(handler.bean());
             }
 
+            stopHeartbeat(heartbeat);
             BatchExecutionStatus finalStatus = (ctx.isStopped() || ctx.isStopRequested())
                     ? BatchExecutionStatus.STOPPED
                     : BatchExecutionStatus.COMPLETED;
@@ -350,16 +355,93 @@ public class DaramBatchCoordinator implements ApplicationContextAware {
             Throwable root = (t instanceof InvocationTargetException ite && ite.getCause() != null) ? ite.getCause() : t;
             String errMsg = root.getClass().getSimpleName() + ": " + root.getMessage();
             log.error("[Daram Batch] Job '{}' failed (execId={}): {}", jobKey, executionId, errMsg, root);
+            stopHeartbeat(heartbeat);
 
             report(executionId, commandId, jobKey, triggerType, triggeredBy, effectiveParams,
                     BatchExecutionStatus.FAILED,
                     ctx.getProcessedCount().get(), ctx.getSuccessCount().get(), ctx.getFailCount().get(),
                     errMsg, startedAt, Instant.now(), ctx.getMetrics());
         } finally {
+            stopHeartbeat(heartbeat);
             activeContexts.remove(executionId);
             if (lockAcquired) {
                 heldLocks.remove(lockKey);
                 batchClient.releaseLock(lockKey, instanceId);
+            }
+        }
+    }
+
+    /**
+     * 실행 중 하트비트 시작: 주기마다 (1) 보유 락 TTL 연장 (2) 현재 처리 건수·지표를 RUNNING 으로 보고.
+     */
+    private ExecutionHeartbeat startHeartbeat(DaramBatchContext ctx, String commandId, String paramsJson,
+                                              Instant startedAt, String heldLockKey) {
+        long intervalMs = properties.getBatch().getHeartbeatIntervalMs();
+        if (intervalMs <= 0) {
+            return null;
+        }
+        ExecutionHeartbeat heartbeat = new ExecutionHeartbeat(ctx, commandId, paramsJson, startedAt, heldLockKey);
+        Duration interval = Duration.ofMillis(intervalMs);
+        heartbeat.future = taskScheduler.scheduleAtFixedRate(heartbeat::beat, Instant.now().plus(interval), interval);
+        return heartbeat;
+    }
+
+    private void stopHeartbeat(ExecutionHeartbeat heartbeat) {
+        if (heartbeat != null) {
+            heartbeat.stop();
+        }
+    }
+
+    /**
+     * 실행 1건의 하트비트. stop() 이후에는 진행 중이던 beat 가 끝날 때까지 기다리고 더 이상 보고하지 않으므로,
+     * 최종(COMPLETED/STOPPED/FAILED) 보고 뒤에 RUNNING 보고가 도착해 상태를 되돌리는 경합이 없다.
+     */
+    private final class ExecutionHeartbeat {
+        private final DaramBatchContext ctx;
+        private final String commandId;
+        private final String paramsJson;
+        private final Instant startedAt;
+        private final String heldLockKey;
+        private volatile ScheduledFuture<?> future;
+        private boolean stopped = false;
+
+        private ExecutionHeartbeat(DaramBatchContext ctx, String commandId, String paramsJson,
+                                   Instant startedAt, String heldLockKey) {
+            this.ctx = ctx;
+            this.commandId = commandId;
+            this.paramsJson = paramsJson;
+            this.startedAt = startedAt;
+            this.heldLockKey = heldLockKey;
+        }
+
+        private synchronized void beat() {
+            if (stopped) {
+                return;
+            }
+            try {
+                if (heldLockKey != null) {
+                    BatchLockResponse renewed = batchClient.tryAcquireLock(
+                            heldLockKey, instanceId, properties.getBatch().getLockTtlSeconds());
+                    if (!renewed.isAcquired()) {
+                        log.warn("[Daram Batch] Failed to renew lock '{}' for execId={} (owner={}). Will retry next heartbeat.",
+                                heldLockKey, ctx.getExecutionId(), renewed.getOwnerInstanceId());
+                    }
+                }
+                report(ctx.getExecutionId(), commandId, ctx.getJobKey(), ctx.getTriggerType(), ctx.getTriggeredBy(),
+                        paramsJson, BatchExecutionStatus.RUNNING,
+                        ctx.getProcessedCount().get(), ctx.getSuccessCount().get(), ctx.getFailCount().get(),
+                        null, startedAt, null, ctx.getMetrics());
+            } catch (Exception e) {
+                // 하트비트 실패가 잡 실행을 중단시키지 않도록 격리 (다음 주기에 재시도)
+                log.warn("[Daram Batch] Heartbeat failed for execId={}: {}", ctx.getExecutionId(), e.getMessage());
+            }
+        }
+
+        private synchronized void stop() {
+            stopped = true;
+            ScheduledFuture<?> f = future;
+            if (f != null) {
+                f.cancel(false);
             }
         }
     }
