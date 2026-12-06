@@ -124,6 +124,79 @@ class DaramManagementApiTests {
         assertThat(result.errors()).anyMatch(e -> e.contains("ConnectionTimeout must be > 0"));
     }
 
+    @Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
+    /** Admin UI(ApiConfigPage)가 Draft 로 저장하는 JSON 형태 그대로 */
+    private static final String UI_DRAFT_JSON = """
+            {
+              "projectId": "ysg",
+              "environment": "DEV",
+              "externalSystems": [{
+                "systemId": "molit-openapi",
+                "name": "국토교통부 OpenAPI",
+                "baseUrl": "https://apis.data.go.kr",
+                "authType": "%s",
+                "secretReference": {"refId": "%s", "providerType": "DB_ENCRYPTED", "secretKey": "MOLIT_SERVICE_KEY"},
+                "apiGroups": [{
+                  "groupId": "default",
+                  "name": "기본 API 그룹",
+                  "apis": [{
+                    "apiId": "apt-sale-trade-dev",
+                    "name": "아파트 매매 실거래가 상세",
+                    "httpMethod": "GET",
+                    "path": "/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev",
+                    "contentType": "application/xml",
+                    "headers": {"Accept": "application/xml"},
+                    "isIdempotent": true,
+                    "enabled": true,
+                    "resilienceConfig": {"connectionTimeoutMs": 3000, "readTimeoutMs": 10000, "maxRetryAttempts": 3, "circuitBreakerEnabled": true, "rateLimitRps": 5}
+                  }]
+                }]
+              }],
+              "featureFlags": [],
+              "systemPolicies": []
+            }
+            """;
+
+    @Test
+    @DisplayName("Admin UI 가 저장하는 인증/시크릿/헤더 JSON 은 백엔드 모델로 손실 없이 역직렬화되어야 한다")
+    void testUiDraftJsonDeserializesWithAuthSecretAndHeaders() throws Exception {
+        ConfigurationSnapshot snapshot = objectMapper.readValue(
+                UI_DRAFT_JSON.formatted("NO_AUTH", "sec-any"), ConfigurationSnapshot.class);
+
+        ExternalSystemModel sys = snapshot.getExternalSystems().get(0);
+        assertThat(sys.getAuthType()).isEqualTo(com.daram.admin.common.enums.AuthType.NO_AUTH);
+        assertThat(sys.getSecretReference().getRefId()).isEqualTo("sec-any");
+        assertThat(sys.getSecretReference().getProviderType())
+                .isEqualTo(com.daram.admin.common.enums.SecretProviderType.DB_ENCRYPTED);
+
+        ApiDefinitionModel api = snapshot.findApiDefinition("apt-sale-trade-dev");
+        assertThat(api.getContentType()).isEqualTo("application/xml");
+        assertThat(api.getHeaders()).containsEntry("Accept", "application/xml");
+        assertThat(api.getResilienceConfig().getRateLimitRps()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("과거 UI 의 비표준 인증 값(NONE)은 백엔드 AuthType enum 으로 역직렬화될 수 없다 (UI 정합성 회귀 방지)")
+    void testLegacyUiAuthTypeIsRejected() {
+        assertThatThrownBy(() -> objectMapper.readValue(
+                UI_DRAFT_JSON.formatted("NONE", "sec-any"), ConfigurationSnapshot.class))
+                .isInstanceOf(com.fasterxml.jackson.databind.exc.InvalidFormatException.class);
+    }
+
+    @Test
+    @DisplayName("시스템 단위 secretReference 가 DB 에 없는 Ref 를 가리키면 정적 검증에서 차단해야 한다")
+    void testSystemSecretReferenceMustExist() throws Exception {
+        ConfigurationSnapshot snapshot = objectMapper.readValue(
+                UI_DRAFT_JSON.formatted("NO_AUTH", "sec-does-not-exist"), ConfigurationSnapshot.class);
+
+        ValidationResult result = validationService.validate(snapshot);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).anyMatch(e -> e.contains("sec-does-not-exist") && e.contains("molit-openapi"));
+    }
+
     @Test
     @DisplayName("PROD 승인 워크플로에서 작성자 본인의 승인(Self-approval)은 원천 차단되어야 한다")
     void testProhibitSelfApprovalInProd() {

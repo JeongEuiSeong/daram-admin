@@ -67,6 +67,16 @@ public class StaticValidationService {
             validateResilienceConfig("System " + system.getSystemId(), system.getDefaultResilienceConfig(), errors);
         }
 
+        // 시스템 단위 시크릿 Ref 도 API 단위(secretRefId)와 동일하게 실존 여부를 배포 전에 검증
+        if (system.getSecretReference() != null
+                && system.getSecretReference().getRefId() != null
+                && !system.getSecretReference().getRefId().isBlank()) {
+            String refId = system.getSecretReference().getRefId();
+            if (secretRepository.findByRefId(refId).isEmpty()) {
+                errors.add("Secret reference '" + refId + "' not found in database for system: " + system.getSystemId());
+            }
+        }
+
         if (system.getApiGroups() != null) {
             for (ApiGroupModel group : system.getApiGroups()) {
                 validateGroup(system.getSystemId(), group, errors);

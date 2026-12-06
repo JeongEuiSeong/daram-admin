@@ -46,7 +46,20 @@ export interface ExternalSystem {
   description?: string;
   baseUrl: string;
   authType?: string;
+  secretReference?: SecretReference;
+  defaultHeaders?: Record<string, string>;
   apiGroups: ApiGroup[];
+}
+
+/** daram-common AuthType enum 과 1:1 일치해야 함 (불일치 시 Draft 검증/스냅샷 역직렬화 실패) */
+export type AuthType = 'NO_AUTH' | 'API_KEY' | 'BASIC' | 'BEARER' | 'OAUTH2_CLIENT_CREDENTIALS' | 'MTLS';
+
+export interface SecretReference {
+  refId: string;
+  providerType?: 'VAULT' | 'DB_ENCRYPTED' | 'PLAINTEXT_ENV';
+  keyPath?: string;
+  secretKey?: string;
+  version?: string;
 }
 
 export interface FeatureFlag {

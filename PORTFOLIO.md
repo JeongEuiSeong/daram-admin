@@ -62,6 +62,7 @@ flowchart TB
 | **보안 & 인가** | **권한 기반 화면별 등록/수정 가드 (Fine-grained RBAC UI Guard)** | React Props, RBAC Token Context, Backend RbacAccessInterceptor, MenuPermission (`canWrite`) | 조회 전용 운영자(`VIEWER_GROUP` 등)가 무단으로 비즈니스 정책이나 API 설정을 변경할 수 없도록 UI 등록/수정/삭제 버튼을 동적으로 비활성화하고, 비인가 REST 호출은 백엔드 인터셉터에서 403 Forbidden으로 2중 원천 차단 |
 | **형상 관리** | **Feature Flag & System Policy 동적 등록/수정/Kill-Switch** | React Modal, Draft Pipeline, Dynamic JSON State, In-line Editing | 코드 재배포 없이 런타임에 점진적 롤아웃(Canary), 화이트리스트 타겟팅, 긴급 Kill-Switch 및 타입 안전(String, Number, Boolean, JSON) 운영 정책을 실시간 등록/수정 |
 | **연동 거버넌스** | **외부 시스템 & API 엔드포인트 계층적 형상 등록/수정** | Hierarchical Tree View, Resilience4j Parameters Form, Draft Persistence | External System $\rightarrow$ API Group $\rightarrow$ Individual API 3단계 계층 구조 및 장애 격리(Timeout, Retry, CircuitBreaker, RateLimit) 파라미터를 관리 콘솔에서 직관적으로 등록/수정 |
+| **연동 거버넌스** | **인증 방식·시크릿 Ref·요청 형식 UI ↔ 백엔드 계약 정합화** | TypeScript Union Type ↔ Java Enum 1:1 매핑, Legacy 값 자동 교정, Secret Ref Selector, Header JSON 검증, StaticValidationService | UI가 백엔드 `AuthType` enum에 없는 값(`NONE`, `BEARER_TOKEN`)을 저장해 Draft 검증이 실패하고, 시크릿 연결·헤더 입력 수단이 없어 실제 외부 API(공공데이터포털 XML API 등)를 콘솔만으로 운영 전환할 수 없던 문제 해결 |
 | **금융권 보안** | **시크릿 참조 암호화 등록 및 키 회전 (Secret Envelope Key Rotation)** | AES-256-GCM Envelope Encryption, DEK/KEK Re-encryption, Audit Log | 외부 결제 API 키 등 보안 인증정보를 DB 평문 노출 없이 안전하게 등록하고, 주기적인 보안 규정 준수를 위한 키 회전(Key Rotation) 및 즉시 삭제 지원 |
 | **감사 로그** | **화면 접근 & 데이터 변경 Diff 감사로그** | AOP / Interceptor, JSON Diff, Async Logging | 침해 사고 또는 데이터 위변조 발생 시 추적을 위한 화면 접근 이력 및 변경 전/후 상세 데이터 추적성(Traceability) 확보 |
 | **회복 탄력성** | **적응형 서킷 브레이커 & 재시도** | Resilience4j (CircuitBreaker, Retry, Bulkhead) | 외부 연동 서비스(PG, 알림 등) 장애 시 시스템 전체로 장애가 전파되는 연쇄 폭포(Cascading Failure) 현상 차단 |
@@ -180,6 +181,21 @@ flowchart TB
 
 ---
 
+### 3.3.1. 외부 연동 인증 계약(Contract) 정합화 — UI ↔ Control Plane ↔ SDK
+- **존재 이유 (Problem & Why):**
+  - 첫 실서비스 소비자(`ysg-batch`, 국토교통부 실거래가 수집 배치)를 연동하는 과정에서, Admin UI의 인증 방식 선택지(`NONE`, `BEARER_TOKEN`, `BASIC_AUTH`)가 백엔드 `AuthType` enum(`NO_AUTH`, `BEARER`, `BASIC`)과 달라 **Draft 역직렬화 단계에서 검증이 실패**하는 계약 불일치가 발견되었습니다.
+  - 또한 시스템/API에 시크릿 Ref를 연결하거나 요청 헤더·Content-Type을 지정할 UI가 없어, 콘솔만으로는 `mock → live` 운영 전환이 불가능했습니다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **단일 진실 공급원 정렬:** UI 선택지를 백엔드 enum과 1:1로 맞춘 상수(`AUTH_TYPE_OPTIONS`)와 TypeScript `AuthType` Union 타입으로 고정.
+  - **Legacy Draft 자동 교정:** 과거 저장된 비표준 값은 로드 시 `LEGACY_AUTH_TYPE_MAP`으로 정규화되어, 다음 저장 시 올바른 값으로 치유(Self-healing).
+  - **상속형 인증 모델:** 시스템 단위(`authType` + `secretReference`)를 기본으로 두고, API 단위(`authType`, `secretRefId`)는 "시스템 설정 상속"을 기본값으로 하는 오버라이드 구조 + 실제 적용 결과(Effective) 미리보기 제공.
+  - **시크릿 원문 비노출:** UI는 Secrets API의 Ref 목록만 선택하며 스냅샷에는 `refId`만 배포 (원문은 SDK가 런타임에 `/sync/secret/{refId}`로 복호화 조회).
+- **적용 기술 (Tech Stack):** React 18 + TypeScript Union Type, Jackson Enum 역직렬화, Spring `StaticValidationService`, JUnit 5 + AssertJ 회귀 테스트.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - 헤더 입력은 JSON 객체·문자열 값만 허용하도록 클라이언트에서 파싱 검증 후 저장 차단.
+  - 서버 정적 검증에 **시스템 단위 `secretReference` 실존 검증**을 추가하여, 삭제된 시크릿을 가리키는 설정이 배포(Publish)되어 런타임 장애로 번지는 것을 사전 차단.
+  - 비표준 값(`NONE`)이 백엔드에서 거부됨을 고정하는 회귀 테스트로 계약 불일치 재발 방지.
+
 ### 3.4. Kubernetes(k3s) 기반 무중단 컨테이너 배포 및 트래픽·오토스케일링 아키텍처
 
 #### 1) Docker-less OCI 이미지 빌드 및 환경 프로파일 분리
@@ -215,7 +231,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **41개** 테스트 시나리오 **100% Pass** (`daram-common` 6개, `daram-management-api` 14개, `daram-sdk-spring-boot-starter` 20개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui` 클린 빌드 통과
+- **전체 단위/통합 테스트:** 총 **44개** 테스트 시나리오 **100% Pass** (`daram-common` 6개, `daram-management-api` 17개, `daram-sdk-spring-boot-starter` 20개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui` 클린 빌드 통과
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -237,6 +253,7 @@ flowchart TB
   3. `SagaCoordinatorTest`: 3단계 파이프라인 정상 완결 및 3단계 실패 시 완료된 1, 2단계의 LIFO 역순 자동 롤백 증명
   4. `BatchGovernanceServiceTest`: Strict DB-first(미등록 워커 키 무시 및 DB 메타데이터 보존), Cron 표현식 유효성 검증 및 `configVersion` 증가, 중앙 DB 분산 락 경합 차단(`inst-A` vs `inst-B`), 다중 워커 중 단일 인스턴스 원자적 Command Claim, Kill-Switch 중단 사유 필수 검증 테스트
   5. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
+  6. `DaramManagementApiTests` (연동 계약): Admin UI가 저장하는 인증/시크릿/헤더 Draft JSON의 무손실 역직렬화, 비표준 인증 값(`NONE`) 거부, 시스템 단위 `secretReference` 미존재 Ref 정적 검증 차단
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.
