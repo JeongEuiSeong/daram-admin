@@ -132,6 +132,30 @@ class DaramBatchCoordinatorTest {
         assertThat(stubClient.reports.get(0).getStatus()).isEqualTo(BatchExecutionStatus.SKIPPED_LOCKED);
     }
 
+    @Test
+    @DisplayName("잡이 기록한 사용자 지표(metrics)는 기록 순서대로 완료 보고에 포함된다")
+    void testCustomMetricsAreReportedOnCompletion() {
+        stubClient.configs = List.of(BatchConfigSyncDto.builder()
+                .projectKey("sample-service")
+                .envType(EnvironmentType.DEV)
+                .jobKey("test-job")
+                .jobName("테스트 잡")
+                .cronExpression("0 0 2 * * *")
+                .enabled(true)
+                .allowConcurrent(true)
+                .configVersion(1L)
+                .build());
+        coordinator.syncAndReschedule();
+
+        coordinator.executeInternal("test-job", BatchTriggerType.MANUAL, "admin", "cmd-1", "{}");
+
+        BatchExecutionReportRequest finalReport = stubClient.reports.get(stubClient.reports.size() - 1);
+        assertThat(finalReport.getStatus()).isEqualTo(BatchExecutionStatus.COMPLETED);
+        assertThat(finalReport.getMetrics()).containsExactly(
+                java.util.Map.entry("수신 건수", 15L),
+                java.util.Map.entry("저장 건수", 12L));
+    }
+
     @Component
     static class TestSampleWorker {
         final AtomicInteger runCount = new AtomicInteger(0);
@@ -140,6 +164,9 @@ class DaramBatchCoordinatorTest {
         public void runTestJob(DaramBatchContext context) {
             runCount.incrementAndGet();
             context.incrementSuccess();
+            context.addMetric("수신 건수", 10);
+            context.addMetric("저장 건수", 12);
+            context.addMetric("수신 건수", 5);
         }
     }
 

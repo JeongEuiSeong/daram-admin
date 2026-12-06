@@ -71,6 +71,7 @@
 | [V1__init_schema.sql](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/resources/db/migration/V1__init_schema.sql) | `projects`, `configuration_drafts`, `configuration_snapshots`, `outbox_events`, `audit_logs`, `secrets`, `users`, `runtime_instances`, `api_call_records`, `api_call_payloads`, `test_jobs` |
 | [V2__auth_rbac_audit.sql](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/resources/db/migration/V2__auth_rbac_audit.sql) | `user_groups`, `menus` (1~11), `group_menus`, `page_access_logs`, `users` 보안 컬럼 확장(`status`, `failed_login_attempts`, `otp_secret` 등), `audit_logs` Diff 컬럼 확장 |
 | [V3__batch_governance.sql](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/resources/db/migration/V3__batch_governance.sql) | `batch_jobs`, `batch_trigger_commands`, `batch_job_executions`, `batch_distributed_locks`, `BATCH_GOVERNANCE` 메뉴(id=12) 및 샘플 배치 2종 시드 |
+| [V4__batch_execution_metrics.sql](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/resources/db/migration/V4__batch_execution_metrics.sql) | `batch_job_executions.metrics_json` 추가 (잡이 `ctx.addMetric()`으로 보고한 업무 지표, 예: 수신/저장 건수) |
 | *(SDK 서비스 측 자동 생성)* | `daram_outbox_events` ([JdbcOutboxStore.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/outbox/JdbcOutboxStore.java)가 서비스 DB에 생성) |
 
 ---

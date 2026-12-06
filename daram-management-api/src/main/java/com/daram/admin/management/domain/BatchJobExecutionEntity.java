@@ -66,6 +66,10 @@ public class BatchJobExecutionEntity {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
+    /** 잡이 보고한 업무 지표 JSON (순서 보존 객체, 예: {"수신 건수":1466,"저장 건수":1453}) */
+    @Column(name = "metrics_json", columnDefinition = "TEXT")
+    private String metricsJson;
+
     @Column(name = "started_at", nullable = false)
     @Builder.Default
     private Instant startedAt = Instant.now();

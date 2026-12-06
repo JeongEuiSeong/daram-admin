@@ -649,7 +649,7 @@ export const BatchManagementPage: React.FC<BatchManagementProps> = ({
                   <th className="px-5 py-3">Job Key / Execution ID</th>
                   <th className="px-5 py-3">트리거 / 실행자</th>
                   <th className="px-5 py-3">워커 인스턴스</th>
-                  <th className="px-5 py-3">처리 건수 (성공/실패)</th>
+                  <th className="px-5 py-3">처리 단위 (성공/실패) · 업무 지표</th>
                   <th className="px-5 py-3">시작/종료 시각</th>
                   {canWrite && <th className="px-5 py-3 text-right">제어</th>}
                 </tr>
@@ -686,6 +686,18 @@ export const BatchManagementPage: React.FC<BatchManagementProps> = ({
                       <span className="font-bold text-slate-800">{exec.processedCount}</span>건{' '}
                       <span className="text-[11px] text-emerald-600">(성공 {exec.successCount}</span> /{' '}
                       <span className="text-[11px] text-rose-600">실패 {exec.failCount})</span>
+                      {exec.metrics && Object.keys(exec.metrics).length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {Object.entries(exec.metrics).map(([name, value]) => (
+                            <span
+                              key={name}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100"
+                            >
+                              {name} <span className="font-bold">{Number(value).toLocaleString('ko-KR')}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-3.5 font-mono text-[11px] text-slate-500">
                       <div>시작: {new Date(exec.startedAt).toLocaleString('ko-KR')}</div>

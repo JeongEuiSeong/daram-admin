@@ -236,6 +236,8 @@ export interface BatchExecutionSummary {
   successCount: number;
   failCount: number;
   errorMessage?: string;
+  /** 잡이 보고한 업무 지표 (예: {"수신 건수": 1466, "저장 건수": 1453}), 기록 순서 보존 */
+  metrics?: Record<string, number> | null;
   startedAt: string;
   finishedAt?: string;
 }

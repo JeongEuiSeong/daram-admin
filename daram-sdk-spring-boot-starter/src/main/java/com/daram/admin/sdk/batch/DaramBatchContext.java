@@ -27,6 +27,9 @@ public class DaramBatchContext {
     private final AtomicLong failCount = new AtomicLong(0);
     private final AtomicBoolean stopRequested = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
+    /** 업무 지표 (예: 수신/저장 건수). 성공/실패 카운트와 별개로 실행 이력에 함께 보고됨 */
+    private final Map<String, java.util.concurrent.atomic.AtomicLong> metrics =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
 
     public DaramBatchContext(String executionId, String jobKey, BatchTriggerType triggerType,
                              String triggeredBy, String paramsJson, ObjectMapper objectMapper) {
@@ -85,6 +88,34 @@ public class DaramBatchContext {
         processedCount.addAndGet(success + fail);
         successCount.addAndGet(success);
         failCount.addAndGet(fail);
+    }
+
+    /**
+     * 업무 지표를 누적한다. 같은 이름으로 여러 번 호출하면 합산되며, 처음 기록한 순서대로 표시된다.
+     * 예: ctx.addMetric("수신 건수", fetched);
+     */
+    public void addMetric(String name, long delta) {
+        if (name == null || name.isBlank()) {
+            return;
+        }
+        metrics.computeIfAbsent(name, k -> new AtomicLong(0)).addAndGet(delta);
+    }
+
+    /** 업무 지표를 지정한 값으로 덮어쓴다. */
+    public void setMetric(String name, long value) {
+        if (name == null || name.isBlank()) {
+            return;
+        }
+        metrics.computeIfAbsent(name, k -> new AtomicLong(0)).set(value);
+    }
+
+    /** 현재까지 기록된 업무 지표의 순서 보존 스냅샷 (보고용) */
+    public Map<String, Long> getMetrics() {
+        synchronized (metrics) {
+            Map<String, Long> copy = new java.util.LinkedHashMap<>();
+            metrics.forEach((k, v) -> copy.put(k, v.get()));
+            return copy;
+        }
     }
 
     public void requestStop() {

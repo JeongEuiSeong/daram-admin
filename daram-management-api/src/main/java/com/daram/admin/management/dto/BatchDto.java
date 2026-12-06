@@ -93,6 +93,8 @@ public class BatchDto {
         private long successCount;
         private long failCount;
         private String errorMessage;
+        /** 잡이 보고한 업무 지표 (기록 순서 보존). 보고하지 않은 실행은 null */
+        private java.util.Map<String, Long> metrics;
         private Instant startedAt;
         private Instant finishedAt;
     }

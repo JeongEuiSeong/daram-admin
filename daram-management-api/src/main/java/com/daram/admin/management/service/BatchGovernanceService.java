@@ -36,6 +36,10 @@ public class BatchGovernanceService {
     private final BatchJobExecutionRepository executionRepository;
     private final BatchDistributedLockRepository lockRepository;
     private final AuditLogService auditLogService;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
+    private static final com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Long>> METRICS_TYPE =
+            new com.fasterxml.jackson.core.type.TypeReference<>() {};
 
     private static final long WORKER_ALIVE_THRESHOLD_SECONDS = 45L;
 
@@ -487,6 +491,9 @@ public class BatchGovernanceService {
         entity.setSuccessCount(report.getSuccessCount());
         entity.setFailCount(report.getFailCount());
         entity.setErrorMessage(report.getErrorMessage());
+        if (report.getMetrics() != null && !report.getMetrics().isEmpty()) {
+            entity.setMetricsJson(writeMetrics(report.getMetrics()));
+        }
         if (report.getFinishedAt() != null) {
             entity.setFinishedAt(report.getFinishedAt());
         }
@@ -564,8 +571,30 @@ public class BatchGovernanceService {
                 .successCount(e.getSuccessCount())
                 .failCount(e.getFailCount())
                 .errorMessage(e.getErrorMessage())
+                .metrics(readMetrics(e.getMetricsJson()))
                 .startedAt(e.getStartedAt())
                 .finishedAt(e.getFinishedAt())
                 .build();
+    }
+
+    private String writeMetrics(Map<String, Long> metrics) {
+        try {
+            return objectMapper.writeValueAsString(new LinkedHashMap<>(metrics));
+        } catch (Exception ex) {
+            log.warn("[Batch] Failed to serialize execution metrics: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private Map<String, Long> readMetrics(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, METRICS_TYPE);
+        } catch (Exception ex) {
+            log.warn("[Batch] Failed to parse execution metrics: {}", ex.getMessage());
+            return null;
+        }
     }
 }

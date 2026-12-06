@@ -137,4 +137,30 @@ class BatchGovernanceServiceTest {
                 "sample-service", EnvironmentType.DEV, "daily-settlement", "점검 완료 재개", "admin");
         assertThat(reactivated.isEnabled()).isTrue();
     }
+
+    @Test
+    @DisplayName("워커가 보고한 사용자 지표(metrics)는 순서를 보존해 저장되고 실행 이력 조회에 노출된다")
+    void testExecutionMetricsArePersistedAndListed() {
+        java.util.Map<String, Long> metrics = new java.util.LinkedHashMap<>();
+        metrics.put("수신 건수", 1466L);
+        metrics.put("저장 건수", 1453L);
+
+        batchGovernanceService.reportExecution(com.daram.admin.common.model.BatchExecutionReportRequest.builder()
+                .executionId("exec-metrics-1")
+                .projectKey("sample-service")
+                .envType(EnvironmentType.DEV)
+                .jobKey("daily-settlement")
+                .triggerType(com.daram.admin.common.enums.BatchTriggerType.MANUAL)
+                .triggeredBy("admin")
+                .status(com.daram.admin.common.enums.BatchExecutionStatus.COMPLETED)
+                .successCount(252)
+                .metrics(metrics)
+                .build());
+
+        var summary = batchGovernanceService.listExecutions("sample-service", EnvironmentType.DEV, "daily-settlement", 10)
+                .stream().filter(e -> "exec-metrics-1".equals(e.getExecutionId())).findFirst().orElseThrow();
+        assertThat(summary.getMetrics()).containsExactly(
+                java.util.Map.entry("수신 건수", 1466L),
+                java.util.Map.entry("저장 건수", 1453L));
+    }
 }

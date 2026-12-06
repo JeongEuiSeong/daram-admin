@@ -29,6 +29,8 @@ public class BatchExecutionReportRequest {
     private long successCount;
     private long failCount;
     private String errorMessage;
+    /** 잡이 기록한 사용자 지표 (예: "수신 건수" -> 1466). 기록 순서 보존, 미사용 시 null */
+    private java.util.Map<String, Long> metrics;
     private Instant startedAt;
     private Instant finishedAt;
 }

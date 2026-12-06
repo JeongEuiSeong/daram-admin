@@ -68,6 +68,7 @@ flowchart TB
 | **회복 탄력성** | **적응형 서킷 브레이커 & 재시도** | Resilience4j (CircuitBreaker, Retry, Bulkhead) | 외부 연동 서비스(PG, 알림 등) 장애 시 시스템 전체로 장애가 전파되는 연쇄 폭포(Cascading Failure) 현상 차단 |
 | **형상 관리** | **피처 플래그 & 런타임 정책 동기화** | Polling Client, Local Snapshot Store, Fallback Cache | 무중단 릴리즈, 카나리 배포, 긴급 Kill-Switch 기능 및 관리 서버 장애 시에도 로컬 디스크 스냅샷으로 영구 가용성 확보 |
 | **배치 거버넌스** | **분산 배치 동적 스케줄 & 중앙 DB 락 제어** | `@DaramBatchJob`, Dynamic `CronTrigger`, Central DB Lock, Pull Command Queue | Control Plane DB를 원천(Source of Truth)으로 배치명·설명·Cron 스케줄을 무중단 동적 변경하고, 다중 워커 환경에서 중앙 DB 분산 락으로 중복 실행 방지 및 Pull 방식 수동 실행·강제 중단·감사 추적 통합 제공 |
+| **배치 거버넌스** | **배치 실행 업무 지표(Custom Metrics) 보고** | `DaramBatchContext.addMetric()`, 순서 보존 `LinkedHashMap`, Flyway V4 `metrics_json`, React Metric Chips | 성공/실패 카운트가 처리 단위(예: 252개 시군구) 기준이라 실제 수집·저장 레코드 규모를 알 수 없어, 운영자가 "252건 = 목 데이터"로 오인하는 문제를 잡이 직접 보고한 업무 지표(수신/저장 건수)를 실행 이력에 함께 노출해 해결 |
 | **인프라 & 배포** | **Kubernetes(k3s) ARM64 컨테이너화 & 자동 스케일링** | Maven Jib (`linux/arm64`), Private GHCR, Spring `k8s` Profile, Traefik Gateway API (`HTTPRoute`), HPA v2 | Docker 데몬 없는 불변 OCI 이미지 빌드(Jib), Non-root·리소스 제한·AppArmor 대응, DB(`node01`)와 워커 노드 분리 스케줄링, Gateway API 라우팅 및 CPU 기반 오토스케일링(HPA) 구현 |
 
 ---
@@ -196,6 +197,17 @@ flowchart TB
   - 서버 정적 검증에 **시스템 단위 `secretReference` 실존 검증**을 추가하여, 삭제된 시크릿을 가리키는 설정이 배포(Publish)되어 런타임 장애로 번지는 것을 사전 차단.
   - 비표준 값(`NONE`)이 백엔드에서 거부됨을 고정하는 회귀 테스트로 계약 불일치 재발 방지.
 
+### 3.3.2. 배치 실행 업무 지표(Custom Metrics) 보고
+- **존재 이유 (Problem & Why):** 실행 이력의 성공/실패 카운트는 잡이 정의한 처리 단위(예: 시군구 252곳)를 셀 뿐이라, 실제로 외부 API에서 몇 건을 받아 몇 건을 저장했는지 콘솔에서 확인할 수 없었습니다. mock과 live 실행이 모두 "성공 252"로 보여 데이터 성격을 오인하는 운영 사고로 이어질 수 있었습니다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - SDK `DaramBatchContext`에 이름 기반 누적 지표 API(`addMetric`/`setMetric`)를 추가하고, 스레드 안전한 순서 보존 맵(`synchronizedMap(LinkedHashMap)`)으로 기록 순서를 그대로 표시.
+  - `DaramBatchCoordinator`가 완료(COMPLETED/STOPPED)와 실패(FAILED) 보고에 지표 스냅샷을 포함 → Control Plane이 `batch_job_executions.metrics_json`(Flyway V4)에 JSON으로 저장 → 실행 이력 API/UI에서 칩 형태로 노출.
+  - 지표 이름은 잡이 업무 언어로 직접 정의(예: `수신 건수`, `저장 건수`)하여 플랫폼은 스키마 변경 없이 모든 배치에 범용 적용.
+- **적용 기술 (Tech Stack):** Spring Boot Starter SDK, Jackson `TypeReference<LinkedHashMap>`, Flyway, React/TypeScript.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - 하위 호환: 지표를 보내지 않는 기존 워커는 `null`로 처리되어 UI에 표시되지 않으며, 구버전 Control Plane은 미지 필드를 무시하므로 SDK·API 배포 순서와 무관하게 안전.
+  - 실패 실행도 실패 시점까지 누적된 지표를 보고하여 부분 처리 규모 파악 가능, JSON 직렬화/역직렬화 실패는 경고 로그 후 지표만 생략(실행 이력 저장은 유지).
+
 ### 3.4. Kubernetes(k3s) 기반 무중단 컨테이너 배포 및 트래픽·오토스케일링 아키텍처
 
 #### 1) Docker-less OCI 이미지 빌드 및 환경 프로파일 분리
@@ -231,7 +243,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **44개** 테스트 시나리오 **100% Pass** (`daram-common` 6개, `daram-management-api` 17개, `daram-sdk-spring-boot-starter` 20개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui` 클린 빌드 통과
+- **전체 단위/통합 테스트:** 총 **46개** 테스트 시나리오 **100% Pass** (`daram-common` 6개, `daram-management-api` 18개, `daram-sdk-spring-boot-starter` 21개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui` 클린 빌드 통과
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -252,8 +264,9 @@ flowchart TB
   2. `JdbcOutboxStoreTest`: 비즈니스 트랜잭션 롤백 시 아웃박스 이벤트 원자적 롤백 증명, PENDING 탐색, 재시도 초과 FAILED 격리
   3. `SagaCoordinatorTest`: 3단계 파이프라인 정상 완결 및 3단계 실패 시 완료된 1, 2단계의 LIFO 역순 자동 롤백 증명
   4. `BatchGovernanceServiceTest`: Strict DB-first(미등록 워커 키 무시 및 DB 메타데이터 보존), Cron 표현식 유효성 검증 및 `configVersion` 증가, 중앙 DB 분산 락 경합 차단(`inst-A` vs `inst-B`), 다중 워커 중 단일 인스턴스 원자적 Command Claim, Kill-Switch 중단 사유 필수 검증 테스트
-  5. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
-  6. `DaramManagementApiTests` (연동 계약): Admin UI가 저장하는 인증/시크릿/헤더 Draft JSON의 무손실 역직렬화, 비표준 인증 값(`NONE`) 거부, 시스템 단위 `secretReference` 미존재 Ref 정적 검증 차단
+  5. `DaramBatchCoordinatorTest` / `BatchGovernanceServiceTest` (업무 지표): 잡이 기록한 `addMetric` 지표의 순서 보존 누적·완료 보고 포함, Control Plane `metrics_json` 저장 및 실행 이력 조회 노출 검증
+  6. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
+  7. `DaramManagementApiTests` (연동 계약): Admin UI가 저장하는 인증/시크릿/헤더 Draft JSON의 무손실 역직렬화, 비표준 인증 값(`NONE`) 거부, 시스템 단위 `secretReference` 미존재 Ref 정적 검증 차단
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.

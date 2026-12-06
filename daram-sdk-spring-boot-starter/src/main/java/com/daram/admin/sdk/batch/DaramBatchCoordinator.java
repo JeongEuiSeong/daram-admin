@@ -341,7 +341,7 @@ public class DaramBatchCoordinator implements ApplicationContextAware {
                     finalStatus,
                     ctx.getProcessedCount().get(), ctx.getSuccessCount().get(), ctx.getFailCount().get(),
                     finalStatus == BatchExecutionStatus.STOPPED ? "관리자 요청으로 안전하게 중단되었습니다." : null,
-                    startedAt, Instant.now());
+                    startedAt, Instant.now(), ctx.getMetrics());
 
             log.info("[Daram Batch] Finished job '{}' -> status={} (processed={}, success={}, fail={})",
                     jobKey, finalStatus, ctx.getProcessedCount().get(), ctx.getSuccessCount().get(), ctx.getFailCount().get());
@@ -354,7 +354,7 @@ public class DaramBatchCoordinator implements ApplicationContextAware {
             report(executionId, commandId, jobKey, triggerType, triggeredBy, effectiveParams,
                     BatchExecutionStatus.FAILED,
                     ctx.getProcessedCount().get(), ctx.getSuccessCount().get(), ctx.getFailCount().get(),
-                    errMsg, startedAt, Instant.now());
+                    errMsg, startedAt, Instant.now(), ctx.getMetrics());
         } finally {
             activeContexts.remove(executionId);
             if (lockAcquired) {
@@ -368,6 +368,14 @@ public class DaramBatchCoordinator implements ApplicationContextAware {
                         String triggeredBy, String paramsJson, BatchExecutionStatus status,
                         long processed, long success, long fail, String errorMessage,
                         Instant startedAt, Instant finishedAt) {
+        report(executionId, commandId, jobKey, triggerType, triggeredBy, paramsJson, status,
+                processed, success, fail, errorMessage, startedAt, finishedAt, null);
+    }
+
+    private void report(String executionId, String commandId, String jobKey, BatchTriggerType triggerType,
+                        String triggeredBy, String paramsJson, BatchExecutionStatus status,
+                        long processed, long success, long fail, String errorMessage,
+                        Instant startedAt, Instant finishedAt, Map<String, Long> metrics) {
         BatchExecutionReportRequest req = BatchExecutionReportRequest.builder()
                 .executionId(executionId)
                 .commandId(commandId)
@@ -383,6 +391,7 @@ public class DaramBatchCoordinator implements ApplicationContextAware {
                 .successCount(success)
                 .failCount(fail)
                 .errorMessage(errorMessage)
+                .metrics(metrics == null || metrics.isEmpty() ? null : metrics)
                 .startedAt(startedAt)
                 .finishedAt(finishedAt)
                 .build();
