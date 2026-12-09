@@ -58,6 +58,9 @@ flowchart TB
 | **금융권 보안** | **90일 미접속 휴면 계정 자동 전환** | Instant/ChronoUnit, Scheduled Audit Batch | 방치된 관리자 계정을 탈취하여 악용하는 보안 위협 차단 |
 | **금융권 보안** | **안전한 세션 쿠키 & 중복 로그인 방어** | HttpOnly, SameSite=Strict, Secure, ConcurrentSessionMap | XSS를 통한 세션 탈취 방지, 15분 유휴 타임아웃, 다중 기기 중복 로그인 감지 및 이전 세션 강제 만료 |
 | **보안 & 인가** | **메뉴 & 백엔드 API RBAC 이중 차단** | HandlerInterceptor, PatternMatcher, Spring Web | 권한 없는 화면의 UI 진입 차단뿐만 아니라, DevTools/cURL 등을 통한 직접적인 백엔드 REST API 호출까지 403 Forbidden 차단 |
+| **보안 & 인가** | **프로젝트 격리 RBAC: Fail-closed 인터셉터 & 매 요청 DB 판정** | `RbacAccessInterceptor`(경로 변수 → `@RequestParam projectKey` → `@ProjectScoped` 리졸버 순 프로젝트 판정), `@ProjectAgnostic` + 전역 허용 목록, 핸들러 전수 커버리지 테스트, 프로젝트 역할(OPERATOR/VIEWER) DB 조회 | 전역 그룹 메뉴 패턴만으로는 "A 프로젝트 운영자가 B 프로젝트를 조작"하는 횡적 권한 남용을 막을 수 없고, 신규 엔드포인트가 검사를 빠뜨리는 실수가 가장 흔한 IDOR 원인이다. 프로젝트를 식별할 수 없는 핸들러는 기본 거부(fail-closed)하고, 모든 핸들러가 판정 규칙을 갖는지 테스트로 강제하며, 역할은 세션 캐시 없이 매 요청 DB에서 읽어 회수를 즉시 반영 |
+| **보안 & 인가** | **2차 식별자 IDOR 차단 (시크릿 삭제·배치 중단·정적 검증)** | 경로 프로젝트/환경으로 범위를 좁힌 조회, 배치 실행 ID 소유 검증 | `projectKey`는 통과하지만 `refId`/`execId` 같은 2차 ID로 다른 프로젝트 자원을 지우거나 멈추는 우회를 차단. 정적 검증의 시크릿 참조도 해당 프로젝트/환경으로 한정 |
+| **보안 & 인가** | **4-eyes 배포 승인 (세션 신원 기반)** | 세션 사용자 신원, 프로젝트 OPERATOR/SUPER_ADMIN 판정, `X-Operator` 헤더 제거 | 승인자는 요청자가 아닌 같은 프로젝트 OPERATOR 또는 SUPER_ADMIN만 가능(요청자 본인은 예외 없이 거부). 클라이언트가 보낸 헤더로 작업자를 사칭하던 경로를 제거해 승인 증적의 신뢰성 확보 |
 | **보안 & 인가** | **단일 인증 세션 기반 작업자 식별 일원화** | React Context, HttpOnly Session Cookie, Audit Trail Sync | 프로토타입 단계의 헤더 모의(Mock) 작업자 선택기를 완전 제거하고, 2FA 실로그인 세션 기반으로 작업자 신원을 일원화하여 금융 감사 추적의 무결성 보장 |
 | **보안 & 인가** | **권한 기반 화면별 등록/수정 가드 (Fine-grained RBAC UI Guard)** | React Props, RBAC Token Context, Backend RbacAccessInterceptor, MenuPermission (`canWrite`) | 조회 전용 운영자(`VIEWER_GROUP` 등)가 무단으로 비즈니스 정책이나 API 설정을 변경할 수 없도록 UI 등록/수정/삭제 버튼을 동적으로 비활성화하고, 비인가 REST 호출은 백엔드 인터셉터에서 403 Forbidden으로 2중 원천 차단 |
 | **형상 관리** | **Feature Flag & System Policy 동적 등록/수정/Kill-Switch** | React Modal, Draft Pipeline, Dynamic JSON State, In-line Editing | 코드 재배포 없이 런타임에 점진적 롤아웃(Canary), 화이트리스트 타겟팅, 긴급 Kill-Switch 및 타입 안전(String, Number, Boolean, JSON) 운영 정책을 실시간 등록/수정 |
@@ -71,8 +74,8 @@ flowchart TB
 | **배치 거버넌스** | **분산 배치 동적 스케줄 & 중앙 DB 락 제어** | `@DaramBatchJob`, Dynamic `CronTrigger`, Central DB Lock, Pull Command Queue | Control Plane DB를 원천(Source of Truth)으로 배치명·설명·Cron 스케줄을 무중단 동적 변경하고, 다중 워커 환경에서 중앙 DB 분산 락으로 중복 실행 방지 및 Pull 방식 수동 실행·강제 중단·감사 추적 통합 제공 |
 | **배치 거버넌스** | **배치 실행 업무 지표(Custom Metrics) 보고** | `DaramBatchContext.addMetric()`, 순서 보존 `LinkedHashMap`, Flyway V4 `metrics_json`, React Metric Chips | 성공/실패 카운트가 처리 단위(예: 252개 시군구) 기준이라 실제 수집·저장 레코드 규모를 알 수 없어, 운영자가 "252건 = 목 데이터"로 오인하는 문제를 잡이 직접 보고한 업무 지표(수신/저장 건수)를 실행 이력에 함께 노출해 해결 |
 | **배치 거버넌스** | **실행 하트비트(락 TTL 연장 + 진행률 보고) & 하트비트 기반 Worker Lost 판정** | `ThreadPoolTaskScheduler.scheduleAtFixedRate`, 본인 락 원자적 연장(`UPDATE ... WHERE owner = ?`), Flyway V5 `last_heartbeat_at` | 락 TTL(300초)이 실행 중 갱신되지 않아, 2만 건 규모 백필처럼 10분을 넘는 정상 실행이 "Worker Lost"로 오판·FAILED 처리되고 콘솔에서는 진행 여부를 알 수 없던 문제를 주기적 락 연장·진행률 보고와 "마지막 생존 신호" 기준 판정으로 해결 |
-| **프로젝트 거버넌스** | **최고관리자 프로젝트 관리 & 2단계 영구 삭제** | `ProjectAdminService`, 보관(ARCHIVED)/복구, 주입형 `java.time.Clock`(7일 규칙 시뮬레이션), TOTP 재인증(`verifyOtpForReauth`, 90초 재사용 차단), `Propagation.REQUIRES_NEW` 감사 로그, JdbcTemplate 일괄 삭제 | 프로젝트 생성·수정·보관은 최고관리자만 수행하고, 영구 삭제는 "보관 후 7일 + 활성 인스턴스/실행 중 배치 없음 + 키 재입력 + OTP"를 서버에서 재검사하는 단일 트랜잭션으로 처리해 실수·탈취 세션에 의한 되돌릴 수 없는 데이터 소실을 방지 |
-| **프로젝트 거버넌스** | **프로젝트 단위 위임 멤버 관리 & 프로젝트 기반 메뉴** | `ProjectMemberService`, `/api/v1/projects/{projectKey}/members`, 비관적 락(`PESSIMISTIC_WRITE`)으로 멤버 변경 직렬화, 단일 트랜잭션 사용자+멤버십 생성, `/auth/session` 매 호출 재계산 | 최고관리자 한 명이 모든 계정·권한을 관리하던 병목을 프로젝트 OPERATOR에게 "자기 프로젝트 범위"로 위임하면서, 남의 프로젝트 부여·최고관리자 계정 조작·자기 권한 변경·마지막 운영자 제거·범위 밖 사용자 열람 등 권한 상승 경로를 서버에서 모두 차단 |
+| **프로젝트 거버넌스** | **최고관리자 프로젝트 관리 & 2단계 영구 삭제** | `ProjectAdminService`, 보관(ARCHIVED, SDK 동작 불변)/복구, 주입형 `java.time.Clock`(7일 규칙 시뮬레이션), TOTP 재인증(재사용 창 차단) + 세션 단위 재인증 가드(5회 실패 시 세션 무효화 423, `REAUTH_OTP_LOCKOUT` 감사), `Propagation.REQUIRES_NEW` 감사 로그, 테이블별 일괄 삭제·행 수 집계, 4단계 삭제 위저드 UI | 프로젝트 생성·수정·보관은 최고관리자만 수행하고, 영구 삭제는 "보관 후 7일 + 최근 10분 heartbeat 없음 + RUNNING 배치 없음 + 키 정확 입력 + OTP"를 서버에서 재검사하는 단일 트랜잭션으로 처리. OTP 무차별 대입은 시도 횟수를 검증 전에 원자적으로 예약해 병렬 요청으로도 우회 불가하게 막아, 실수·탈취 세션에 의한 되돌릴 수 없는 데이터 소실을 방지 |
+| **프로젝트 거버넌스** | **프로젝트 단위 위임 멤버 관리 & 프로젝트 기반 메뉴** | `ProjectMemberService`, `/api/v1/projects/{projectKey}/members`(추가=아이디 정확 일치 POST, 변경/회수=기존 멤버 userId PUT/DELETE), 균일 404 응답, 비관적 락(`PESSIMISTIC_WRITE`) 직렬화, 단일 트랜잭션 사용자+멤버십 생성, `/auth/session` 호출마다 메뉴 재계산, 프로젝트 선택기·역할 배지·VIEWER 읽기 전용 UI | 최고관리자 한 명이 모든 계정·권한을 관리하던 병목을 프로젝트 OPERATOR에게 "자기 프로젝트 범위"로 위임하면서, 남의 프로젝트 부여·SUPER_ADMIN 계정 조작·자기 권한 변경·마지막 운영자 제거·userId 순회를 통한 사용자 열거를 서버에서 모두 차단. 감사 로그는 SUPER_ADMIN 전용 |
 | **인프라 & 배포** | **Kubernetes(k3s) ARM64 컨테이너화 & 자동 스케일링** | Maven Jib (`linux/arm64`), Private GHCR, Spring `k8s` Profile, Traefik Gateway API (`HTTPRoute`), HPA v2 | Docker 데몬 없는 불변 OCI 이미지 빌드(Jib), Non-root·리소스 제한·AppArmor 대응, DB(`node01`)와 워커 노드 분리 스케줄링, Gateway API 라우팅 및 CPU 기반 오토스케일링(HPA) 구현 |
 
 ---
@@ -176,19 +179,26 @@ flowchart TB
 
 ---
 
-### 3.2.1. 프로젝트 수명주기 관리 & 안전한 영구 삭제
+### 3.2.1. 프로젝트 격리 RBAC — Fail-closed 인터셉터 & 4-eyes 승인
 
-- **존재 이유 (Problem & Why):** 프로젝트에는 설정·시크릿·배치 이력·호출 기록이 쌓여 있어 삭제는 복구 불가능하다. 단일 클릭/탈취 세션으로 삭제되면 운영 중인 SDK 가 설정을 잃는다.
-- **설계 및 해결 방식 (Architecture & How):** 삭제를 "보관(ARCHIVED, SDK 조회는 계속 동작) → 7일 유예 → 영구 삭제" 2단계로 분리. 영구 삭제는 `deletion-preview`로 전제 조건(`ARCHIVED_7_DAYS`, `NO_ACTIVE_INSTANCES`(최근 10분 heartbeat), `NO_RUNNING_BATCH`)과 테이블별 행 수를 보여준 뒤, DELETE 시 서버가 확인 키·전제 조건·OTP 를 모두 재검사한다. 삭제는 `project_key` 보유 12개 테이블(`api_call_payloads`는 record id 연쇄, `projects` 마지막)을 단일 `@Transactional`로 지우고 행 수를 감사 로그에 남긴다. `/api/v1/admin/**`는 인터셉터와 컨트롤러에서 이중으로 SUPER_ADMIN 을 확인한다.
-- **적용 기술 및 라이브러리 (Tech Stack):** Spring `@Transactional`/`JdbcTemplate`, 주입형 `Clock`(테스트에서 7일 경과 시뮬레이션), RFC 6238 TOTP 재인증 + `last_otp_code/at`(90초 재사용 차단), Flyway V6.
-- **장애 대응 및 안전 장치 (Resilience & Fail-safe):** 어떤 검사든 실패하면 삭제 전에 중단(아무것도 지우지 않음)하고 `DELETE_PROJECT_REJECTED`를 `REQUIRES_NEW` 트랜잭션으로 기록해 롤백되어도 시도 증적이 남는다. OTP 는 마지막에 검사해 다른 조건 실패로 코드가 소모되지 않는다. 삭제 중 오류 시 전체 롤백(부분 삭제 없음). 감사 로그(`audit_logs`)와 outbox(`project_key` 없음)는 삭제 대상이 아니다.
+- **존재 이유 (Problem & Why):** 기존 RBAC는 전역 그룹 메뉴 패턴(`/api/v1/configs/**` 등)만 검사해, 한 프로젝트의 운영자가 URL의 `projectKey`만 바꿔 다른 프로젝트의 설정·시크릿·배치를 조작할 수 있었다(수평적 권한 상승/IDOR). 또한 `refId`·`execId` 같은 2차 식별자는 projectKey 검사를 통과한 뒤 다른 프로젝트 자원을 가리킬 수 있고, 배포 승인자는 클라이언트가 보낸 `X-Operator` 헤더로 사칭 가능했다. 금융 환경에서는 "검사를 빠뜨린 신규 엔드포인트" 한 개가 곧 사고다.
+- **설계 및 해결 방식 (Architecture & How):** `RbacAccessInterceptor`를 프로젝트 인식형으로 확장했다. 프로젝트 판정 순서는 ① 경로 변수 `projectKey` → ② 핸들러가 선언한 `@RequestParam projectKey` → ③ `@ProjectScoped` 리졸버(예: 배치 실행 ID → 소유 프로젝트 조회)이며, 어느 것도 해당하지 않는 핸들러는 `@ProjectAgnostic`으로 명시하고 전역 허용 목록에 등록하지 않으면 **기본 거부(fail-closed)**된다. 모든 컨트롤러 핸들러가 위 규칙 중 하나를 갖는지 **커버리지 테스트**가 전수 검사해, 새 엔드포인트가 검사 없이 머지되지 못한다. 비-SUPER_ADMIN은 더 이상 그룹 메뉴 API 패턴을 쓰지 않고, 프로젝트 역할(OPERATOR=읽기/쓰기, VIEWER=읽기 전용, 쓰기 메서드 차단)을 **매 요청 DB에서** 판정한다(세션 캐시 없음, 회수 즉시 반영). 2차 식별자는 경로의 프로젝트/환경으로 범위를 좁혀 조회한다(시크릿 삭제, 배치 일괄 중단, `StaticValidationService`의 시크릿 참조). 배포 승인/반려는 세션 신원으로만 판정하며(`X-Operator` 제거) 승인자는 같은 프로젝트의 다른 OPERATOR 또는 SUPER_ADMIN이다. 거부는 `PROJECT_ACCESS_DENIED`로 감사 기록한다.
+- **적용 기술 및 라이브러리 (Tech Stack):** Spring MVC `HandlerInterceptor`/`HandlerMethod` 리플렉션, 커스텀 애노테이션(`@ProjectScoped`, `@ProjectAgnostic`), Spring Data JPA/JdbcTemplate, JUnit 5 + MockMvc 전수 커버리지 테스트.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):** 판정 불가 = 거부(기본 deny). 커버리지 테스트가 신규 핸들러 누락을 빌드 단계에서 실패시킨다. 프로젝트 역할이 없거나 프로젝트가 존재하지 않는 경우도 동일하게 차단하며, SDK 경로(`/api/v1/sync/**`, `/telemetry/**`, `/agent/**`)는 별도 경로로 동작이 변하지 않는다(보관 프로젝트 포함). 요청자=승인자는 예외 없이 거부된다.
 
-### 3.2.2. 프로젝트 단위 위임 멤버 관리 & 권한 상승 차단
+### 3.2.2. 프로젝트 수명주기 관리 & 안전한 영구 삭제
 
-- **존재 이유 (Problem & Why):** 전역 역할(OPERATOR/VIEWER)과 그룹 메뉴만으로는 "A 프로젝트 운영자가 B 프로젝트 설정을 바꾸는" 횡적 권한 남용을 막을 수 없고, 계정 관리가 최고관리자에게 집중되어 병목이 된다. 권한 위임은 곧 권한 상승 경로가 되므로 위임 범위를 서버에서 엄격히 제한해야 한다.
-- **설계 및 해결 방식 (Architecture & How):** 멤버 관리 API(`GET/POST /api/v1/projects/{projectKey}/members`, `PUT/DELETE .../members/{userId}`, `GET .../members/lookup?username=`)는 인터셉터가 경로의 `projectKey`로 1차 검사하고, `ProjectMemberService`가 읽기 포함 모든 호출에서 "SUPER_ADMIN 또는 해당 프로젝트 OPERATOR"를 DB 기준으로 재검사한다. 추가 규칙: 신규 추가는 `POST {username, role}` 아이디 정확 일치로만 하고, 역할 변경·회수(`PUT/DELETE {userId}`)는 이미 그 프로젝트 멤버인 사용자만 대상으로 한다. 없는 사용자·SUPER_ADMIN 계정·요청자 자신·다른 프로젝트 사용자는 모두 **동일한 404 본문**으로 응답해, userId 순회로 다른 프로젝트 사용자의 아이디·이메일을 수집하거나 최고관리자 id를 식별하는 열거(enumeration) 공격을 차단한다. 결과적으로 OPERATOR가 0명이 되는 변경은 거부(409, SUPER_ADMIN 예외). 운영자의 사용자 목록에서는 전역 역할 대신 보이는 프로젝트 역할로 파생한 역할만 주고, 조치 권한이 없는 계정 단위 필드(잠금·로그인 이력·그룹·OTP)는 비운다. 사용자 생성(`POST /auth/users`)은 `memberships` 전체가 요청자의 운영 프로젝트인지 저장 전에 검사하고 사용자+멤버십을 한 트랜잭션으로 저장하며, 사용자 목록은 운영 프로젝트 멤버만·역할도 그 프로젝트 것만 반환한다. 아이디 검색은 정확 일치로 `{id, username}`만 반환하고 SUPER_ADMIN은 존재하지 않는 것처럼 처리한다. 메뉴는 그룹이 아닌 멤버십에서 계산(프로젝트 범위 메뉴 + OPERATOR면 사용자 관리)하고 `/auth/session` 호출마다 재계산해 세션도 갱신한다. 그룹 변경 API는 제거했다.
-- **적용 기술 및 라이브러리 (Tech Stack):** Spring `@Transactional`, Spring Data JPA `@Lock(PESSIMISTIC_WRITE)`(프로젝트 행 잠금), Java record DTO, 감사 액션 `GRANT/CHANGE/REVOKE_PROJECT_ROLE`.
-- **장애 대응 및 안전 장치 (Resilience & Fail-safe):** 두 운영자가 동시에 서로를 강등하는 경쟁 상태는 프로젝트 행 잠금으로 직렬화하고, 잠금 획득 후 요청자 역할을 다시 조회해 먼저 강등된 쪽은 403이 된다. 권한 검사 실패 시 트랜잭션 전체 롤백(부분 생성 없음). 프로젝트 역할은 세션에 캐시하지 않고 매 요청 DB 조회하므로 회수 즉시 반영된다.
+- **존재 이유 (Problem & Why):** 프로젝트에는 설정·시크릿·배치 이력·호출 기록이 쌓여 있어 삭제는 복구 불가능하다. 단일 클릭/탈취 세션으로 삭제되면 운영 중인 SDK가 설정을 잃는다.
+- **설계 및 해결 방식 (Architecture & How):** 삭제를 "보관(ARCHIVED, SDK 조회는 계속 동작) → 7일 유예 → 영구 삭제" 2단계로 분리. 영구 삭제는 `deletion-preview`로 전제 조건(`ARCHIVED_7_DAYS`, `NO_ACTIVE_INSTANCES`(최근 10분 heartbeat), `NO_RUNNING_BATCH`)과 테이블별 행 수를 보여준 뒤(UI 4단계 위저드), DELETE 시 서버가 확인 키(정확 일치)·전제 조건·OTP를 모두 재검사한다. 삭제는 `project_key` 보유 테이블을 단일 `@Transactional`로 하나씩 지우고(`api_call_payloads`는 record id 연쇄, `projects` 마지막) 테이블별 행 수를 감사 로그에 남긴다. `/api/v1/admin/**`는 인터셉터와 컨트롤러에서 이중으로 SUPER_ADMIN을 확인한다.
+- **적용 기술 및 라이브러리 (Tech Stack):** Spring `@Transactional`/`JdbcTemplate`, 주입형 `Clock`(테스트에서 7일 경과 시뮬레이션), RFC 6238 TOTP 재인증 + `last_otp_code/at`(재사용 창 차단), Flyway V6.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):** 어떤 검사든 실패하면 삭제 전에 중단(아무것도 지우지 않음)하고 `DELETE_PROJECT_REJECTED`를 `REQUIRES_NEW` 트랜잭션으로 기록해 롤백되어도 시도 증적이 남는다. OTP는 마지막에 검사해 다른 조건 실패로 코드가 소모되지 않는다. 세션별 재인증 가드는 시도 횟수를 **OTP 검증 전에 원자적으로 예약**하므로 병렬 요청으로 5회 제한을 넘길 수 없고, 5회 실패 시 세션을 무효화(423)하며 `REAUTH_OTP_LOCKOUT`을 감사 기록한다. 삭제 중 오류 시 전체 롤백(부분 삭제 없음). 감사 로그(`audit_logs`)와 outbox(`project_key` 없음)는 삭제 대상이 아니다.
+
+### 3.2.3. 프로젝트 단위 위임 멤버 관리 & 권한 상승 차단
+
+- **존재 이유 (Problem & Why):** 계정 관리가 최고관리자에게 집중되어 병목이 되지만, 권한 위임은 곧 권한 상승 경로가 되므로 위임 범위를 서버에서 엄격히 제한해야 한다.
+- **설계 및 해결 방식 (Architecture & How):** 멤버 API(`GET/POST /api/v1/projects/{projectKey}/members`, `PUT/DELETE .../members/{userId}`, `GET .../members/lookup?username=`)는 인터셉터가 1차 검사하고 `ProjectMemberService`가 모든 호출에서 "SUPER_ADMIN 또는 해당 프로젝트 OPERATOR"를 DB 기준으로 재검사한다. 신규 추가는 `POST {username, role}` 아이디 정확 일치로만, 변경·회수는 이미 그 프로젝트 멤버인 사용자만 대상으로 하며, 없는 사용자·SUPER_ADMIN·요청자 자신·타 프로젝트 사용자는 **동일한 404 본문**으로 응답해 userId 순회 열거를 차단한다. OPERATOR가 0명이 되는 변경은 거부(409, SUPER_ADMIN 예외). 운영자의 사용자 목록은 자기 프로젝트 멤버만, 역할도 보이는 프로젝트 것만 반환하고 계정 단위 필드(잠금·로그인 이력·그룹·OTP)는 비운다. 사용자 생성(`POST /auth/users`)은 SUPER_ADMIN 생성 불가, 요청자의 운영 프로젝트 밖 멤버십 부여 불가이며 사용자+멤버십을 한 트랜잭션으로 저장한다. 메뉴는 그룹이 아닌 멤버십에서 계산(프로젝트 범위 메뉴 + OPERATOR면 사용자 관리)하고 `/auth/session` 호출마다 재계산한다. 감사 로그 화면은 SUPER_ADMIN 전용이며 그룹 변경 API는 제거했다. UI는 프로젝트 선택기를 배정된 프로젝트로 제한하고 역할 배지를 표시하며 VIEWER는 읽기 전용, 사용자 관리 화면은 프로젝트별 역할을 편집하고, 세션 갱신은 명시적 401에서만 로그아웃한다.
+- **적용 기술 및 라이브러리 (Tech Stack):** Spring `@Transactional`, Spring Data JPA `@Lock(PESSIMISTIC_WRITE)`(프로젝트 행 잠금), Java record DTO, React Context(프로젝트/역할), 감사 액션 `GRANT/CHANGE/REVOKE_PROJECT_ROLE`.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):** 두 운영자가 동시에 서로를 강등하는 경쟁 상태는 프로젝트 행 잠금으로 직렬화하고, 잠금 획득 후 요청자 역할을 다시 조회해 먼저 강등된 쪽은 403이 된다. 권한 검사 실패 시 트랜잭션 전체 롤백(부분 생성 없음). 프로젝트 역할은 세션에 캐시하지 않고 매 요청 DB 조회하므로 회수 즉시 반영된다. 기존 사용자는 V6 마이그레이션으로 모든 프로젝트에 기존 역할로 이관되어 무중단 전환된다.
 
 ---
 
@@ -285,13 +295,15 @@ flowchart TB
 | **Frontend** | React 18, Vite, TypeScript | 빠른 HMR 개발 생산성 및 타입 안정성 확보 |
 | **Batch Governance** | Control Plane Pull Command Queue & Central DB Lock | 방화벽·오토스케일링 환경 친화적 Pull 명령 선점, DB 원천 동적 Cron 재스케줄링, 별도 Redis 없이도 멀티 워커 중복 실행 차단 보장 |
 | **Build & CI** | Maven Multi-Module, GitHub Actions | `daram-common`, `daram-management-api`, `daram-sdk-spring-boot-starter`, `daram-test-agent` 의존성 분리 및 `main` 머지 시 변경 감지 테스트·ARM64 빌드·GitOps 레포 자동 태그 갱신 CI/CD 구현 |
+| **Authorization Model** | 기존 `HandlerInterceptor` 확장 + 선언형 애노테이션(`@ProjectScoped`/`@ProjectAgnostic`) + 전수 커버리지 테스트 | Spring Security 메서드 보안(`@PreAuthorize`)은 핸들러마다 식을 붙여야 하고 누락이 조용히 통과한다. 이미 감사 로그·메뉴 RBAC가 인터셉터에 집약되어 있어 확장 비용이 낮고, 기본 거부 + 테스트로 누락을 빌드 단계에서 강제할 수 있다. 순수 애노테이션 방식은 경로 변수만으로 판정 가능한 다수 엔드포인트에 반복 코드를 만든다 |
+| **Concurrency Control** | JPA `PESSIMISTIC_WRITE` 프로젝트 행 잠금 | 멤버 변경의 '마지막 OPERATOR 보호'·상호 강등 경쟁은 낙관적 락으로는 재시도 UX가 복잡하고, 관리 작업은 저빈도라 짧은 행 잠금이 가장 단순하고 안전 |
 | **Container & Orchestration** | Maven Jib, Private GHCR, k3s, Traefik Gateway API, ArgoCD, HPA v2 | 로컬 Docker 데몬 없는 ARM64 OCI 이미지 빌드, `ingress-nginx` 은퇴에 따른 표준 Gateway API(`HTTPRoute`) 라우팅, GitOps Pull 자동 배포(ArgoCD) 및 CPU 기반 오토스케일링 구현 |
 
 ---
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **49개** 테스트 시나리오 **100% Pass** (`daram-common` 6개, `daram-management-api` 20개, `daram-sdk-spring-boot-starter` 22개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui` 클린 빌드 통과
+- **전체 단위/통합 테스트:** 총 **125개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 96개, `daram-sdk-spring-boot-starter` 22개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. 프로젝트 RBAC 브라우저 E2E(viewer1 읽기 전용, operator1 범위 제한, admin 삭제 위저드)는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -315,10 +327,13 @@ flowchart TB
   5. `DaramBatchCoordinatorTest` / `BatchGovernanceServiceTest` (업무 지표): 잡이 기록한 `addMetric` 지표의 순서 보존 누적·완료 보고 포함, Control Plane `metrics_json` 저장 및 실행 이력 조회 노출 검증
   6. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
   7. `DaramBatchCoordinatorTest` / `BatchGovernanceServiceTest` (실행 하트비트): 장시간 실행 중 락 연장(최초 획득 + 연장 2회 이상)·진행률 RUNNING 보고, 종료 보고 이후 하트비트 정지(경합 없음), 최근 하트비트가 있으면 시작 30분 경과·락 부재여도 Worker Lost 미판정, 무응답 실행만 회수, Worker Lost 오판 실행의 하트비트 자가 복구, 정상 종료 후 늦은 RUNNING 보고 무시 검증
-  9. `ProjectAdminServiceTest` / `ProjectAdminControllerTest` (프로젝트 관리): 키 형식·중복 거부, 초기 OPERATOR 생성, 보관/복구, 7일 미만·미보관·최근 heartbeat·RUNNING 배치 시 삭제 거부, 확인 키 불일치·틀린 OTP·OTP 재사용 거부 및 `DELETE_PROJECT_REJECTED` 영속, 대상 12개 테이블 전량 삭제와 타 프로젝트 보존, 보관 프로젝트의 SDK 스냅샷 조회 유지, OPERATOR 의 관리 API 403·프로젝트 목록 멤버십 필터링 (`daram-management-api` 전체 73개 Pass)
-  10. `ProjectMemberServiceTest` / `MenuComputationTest` (위임 멤버 관리·메뉴): 남의 프로젝트 부여·자기 자신 변경·SUPER_ADMIN 대상 403, 마지막 OPERATOR 보호(SUPER_ADMIN은 회수 가능), 타 프로젝트가 섞인 사용자 생성의 전체 거부(부분 생성 없음), 멤버십 없는 생성·superAdmin 플래그 403, 운영자 사용자 목록 범위 제한과 VIEWER/무멤버십 403, 아이디 검색 `{id, username}`만·SUPER_ADMIN 비노출, VIEWER/OPERATOR/무멤버십 메뉴 계산, 승격 후 같은 세션 `/auth/session` 즉시 반영, V6 메뉴 부수효과, userId 순회 열거 차단(비멤버·SUPER_ADMIN·없는 id·자기 자신에 동일 404 본문, 아이디/이메일 비노출), 운영자 목록의 파생 역할·계정 필드 비노출 (`daram-management-api` 전체 95개 Pass)
-  8. `DaramManagementApiTests` (연동 계약): Admin UI가 저장하는 인증/시크릿/헤더 Draft JSON의 무손실 역직렬화, 비표준 인증 값(`NONE`) 거부, 시스템 단위 `secretReference` 미존재 Ref 정적 검증 차단
-  9. 배포 승인 변경 요약 (`configDiff.ts`, 실데이터 검증): 운영 DB의 `ysg/DEV` Draft ↔ 최신 스냅샷 v9 비교 시 변경 0건(무변경 Publish 차단), v5 대비 신규 API 4건·정책 1건 추가 정확 검출, API 순서 역전 + `readTimeoutMs` 변경 + 플래그 추가 합성 케이스에서 순서 변경 오탐 없이 2건만 검출, 배포 이력 없음 시 엔티티 단위 신규 표시
+  8. `ProjectAdminServiceTest` / `ProjectAdminControllerTest` (프로젝트 관리): 키 형식·중복 거부, 초기 OPERATOR 생성, 보관/복구, 7일 미만·미보관·최근 heartbeat·RUNNING 배치 시 삭제 거부, 확인 키 불일치·틀린 OTP·OTP 재사용 거부 및 `DELETE_PROJECT_REJECTED` 영속, 대상 12개 테이블 전량 삭제와 타 프로젝트 보존, 보관 프로젝트의 SDK 스냅샷 조회 유지, OPERATOR 의 관리 API 403·프로젝트 목록 멤버십 필터링
+  9. `ProjectMemberServiceTest` / `MenuComputationTest` (위임 멤버 관리·메뉴): 남의 프로젝트 부여·자기 자신 변경·SUPER_ADMIN 대상 403, 마지막 OPERATOR 보호(SUPER_ADMIN은 회수 가능), 타 프로젝트가 섞인 사용자 생성의 전체 거부(부분 생성 없음), 멤버십 없는 생성·superAdmin 플래그 403, 운영자 사용자 목록 범위 제한과 VIEWER/무멤버십 403, 아이디 검색 `{id, username}`만·SUPER_ADMIN 비노출, VIEWER/OPERATOR/무멤버십 메뉴 계산, 승격 후 같은 세션 `/auth/session` 즉시 반영, V6 메뉴 부수효과, userId 순회 열거 차단(비멤버·SUPER_ADMIN·없는 id·자기 자신에 동일 404 본문, 아이디/이메일 비노출), 운영자 목록의 파생 역할·계정 필드 비노출
+  10. `DaramManagementApiTests` (연동 계약): Admin UI가 저장하는 인증/시크릿/헤더 Draft JSON의 무손실 역직렬화, 비표준 인증 값(`NONE`) 거부, 시스템 단위 `secretReference` 미존재 Ref 정적 검증 차단
+  11. 배포 승인 변경 요약 (`configDiff.ts`, 실데이터 검증): 운영 DB의 `ysg/DEV` Draft ↔ 최신 스냅샷 v9 비교 시 변경 0건(무변경 Publish 차단), v5 대비 신규 API 4건·정책 1건 추가 정확 검출, API 순서 역전 + `readTimeoutMs` 변경 + 플래그 추가 합성 케이스에서 순서 변경 오탐 없이 2건만 검출, 배포 이력 없음 시 엔티티 단위 신규 표시
+  12. `HandlerProjectScopeCoverageTest` / `ProjectAccessInterceptorTest` / `ProjectAccessServiceTest` / `CrossProjectIdorTest` (프로젝트 격리 RBAC): 모든 컨트롤러 핸들러가 경로 변수·`@RequestParam`·`@ProjectScoped`·`@ProjectAgnostic` 중 하나로 판정되는지 전수 검사(fail-closed), 타 프로젝트 접근 403·`PROJECT_ACCESS_DENIED` 감사, VIEWER 쓰기 차단, 역할 회수 즉시 반영(매 요청 DB 판정), 시크릿 삭제·배치 일괄 중단·정적 검증 시크릿 참조의 2차 식별자 IDOR 차단
+  13. `ApprovalRuleTest` / `ApprovalServiceRoleTest` (4-eyes 승인): 요청자 본인 승인 거부, 같은 프로젝트의 다른 OPERATOR·SUPER_ADMIN 승인 허용, 타 프로젝트 OPERATOR·VIEWER 거부, `X-Operator` 헤더 무시(세션 신원만 사용)
+  14. `ProjectAdminServiceTest` (재인증 가드): 시도 횟수 원자적 예약(병렬 요청 포함), OTP 5회 실패 시 세션 무효화(423)·`REAUTH_OTP_LOCKOUT` 감사, 재사용 창 내 동일 OTP 거부
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.

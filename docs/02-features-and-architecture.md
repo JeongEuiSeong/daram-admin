@@ -12,9 +12,16 @@
   - `SUPER_ADMIN`만 계정 잠금 해제, 휴면 복구, 비밀번호 강제 재설정(비밀번호 복잡도 [PasswordValidator.java](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/java/com/daram/admin/management/security/policy/PasswordValidator.java) 적용), 계정 삭제 가능.
 - **세션 쿠키 보안 & 중복 로그인 차단:**
   - 쿠키(`DARAM_SESSION_ID`) `HttpOnly`, 15분 유휴 타임아웃 (`server.servlet.session.timeout: 15m`), 중복 로그인 감지 시 구 세션 즉시 무효화.
-- **화면 & 백엔드 API 2중 RBAC (`canRead` / `canWrite`):**
-  - UI: [Sidebar.tsx](file:///Users/jes/workspace/daram-admin/daram-admin-ui/src/components/Sidebar.tsx) 및 각 페이지에서 `allowedMenus`의 `canRead` / `canWrite`에 따라 메뉴 필터링과 등록·수정·삭제·배포·토글 버튼 제어 (`VIEWER_GROUP` 접근 시 읽기 전용 배지 표출).
-  - Backend: [RbacAccessInterceptor.java](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/java/com/daram/admin/management/security/interceptor/RbacAccessInterceptor.java)가 모든 REST 요청(`PUBLIC_PATHS` 제외)에 대해 쓰기 HTTP 메서드(`POST`, `PUT`, `DELETE`, `PATCH`)와 `canWrite` 권한을 검증하여 비인가 시 `403 Forbidden` 차단 및 감사 로그 기록.
+- **프로젝트 격리 RBAC (프로젝트별 역할 `OPERATOR` / `VIEWER`):**
+  - 전역 역할은 `SUPER_ADMIN`(전 프로젝트·프로젝트 관리·감사 로그·계정 관리)과 일반 사용자로 나뉘고, 일반 사용자의 권한은 `project_members`의 프로젝트별 역할로만 결정됩니다. `OPERATOR`는 해당 프로젝트 읽기/쓰기와 멤버 관리, `VIEWER`는 읽기 전용입니다.
+  - Backend: [RbacAccessInterceptor.java](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/java/com/daram/admin/management/security/interceptor/RbacAccessInterceptor.java)가 프로젝트를 ① 경로 변수 `projectKey` → ② 선언된 `@RequestParam projectKey` → ③ `@ProjectScoped` 리졸버 순으로 판정하고, 판정할 수 없는 핸들러는 `@ProjectAgnostic` + 전역 허용 목록에 없으면 거부합니다(fail-closed). `HandlerProjectScopeCoverageTest`가 모든 핸들러를 전수 검사합니다. 역할은 세션에 캐시하지 않고 매 요청 DB에서 조회하며(회수 즉시 반영), 쓰기 메서드(`POST`/`PUT`/`PATCH`/`DELETE`)는 `OPERATOR`만 허용하고 거부는 `PROJECT_ACCESS_DENIED`로 감사 기록합니다. SDK 경로(`/api/v1/sync/**`, `/telemetry/**`, `/agent/**`)는 별도 경로로 동작이 변하지 않습니다(보관 프로젝트 포함).
+  - 2차 식별자 IDOR 차단: 시크릿 삭제·배치 일괄 중단은 경로의 프로젝트/환경으로 범위를 좁히고, 정적 검증의 시크릿 참조도 해당 프로젝트/환경으로 한정합니다.
+  - 4-eyes 승인: 승인/반려는 세션 신원으로만 판정하며(`X-Operator` 헤더 제거) 승인자는 같은 프로젝트의 요청자가 아닌 `OPERATOR` 또는 `SUPER_ADMIN`입니다.
+  - 메뉴: 그룹이 아닌 프로젝트 멤버십에서 `/auth/session` 호출마다 계산합니다(프로젝트 범위 메뉴 + `OPERATOR`면 사용자 관리, `SUPER_ADMIN`이면 프로젝트 관리·감사 로그). UI는 프로젝트 선택기를 배정된 프로젝트로 제한하고 역할 배지를 표시하며 `VIEWER`는 읽기 전용입니다 ([Sidebar.tsx](file:///Users/jes/workspace/daram-admin/daram-admin-ui/src/components/Sidebar.tsx)).
+- **프로젝트 관리 & 2단계 영구 삭제 (`SUPER_ADMIN`, `/api/v1/admin/projects`):**
+  - 생성·수정·보관(`ARCHIVED`, SDK 동작 불변)·복구. 영구 삭제는 보관 후 7일 경과, 최근 10분 내 heartbeat 인스턴스 없음, `RUNNING` 배치 없음, 프로젝트 키 정확 입력, OTP 재인증을 서버가 모두 재검사하며 `deletion-preview`로 테이블별 행 수를 미리 보여줍니다(UI 4단계 위저드). OTP는 세션별로 시도 횟수를 검증 전에 원자적으로 예약하고 5회 실패 시 세션을 무효화(423, `REAUTH_OTP_LOCKOUT` 감사)합니다. 거부는 `DELETE_PROJECT_REJECTED`로 별도 트랜잭션에 기록됩니다.
+- **프로젝트 단위 위임 멤버 관리 (`OPERATOR` 위임):**
+  - `POST /api/v1/projects/{projectKey}/members`는 아이디 정확 일치로만 신규 추가하고, `PUT`/`DELETE .../members/{userId}`는 기존 멤버만 대상으로 합니다. 없는 사용자·`SUPER_ADMIN`·자기 자신은 동일한 404로 응답해 열거를 막고, 마지막 `OPERATOR` 제거는 거부(409)합니다. 운영자의 사용자 목록은 자기 프로젝트 멤버만(계정 단위 필드 비노출) 보이며, `OPERATOR`는 `SUPER_ADMIN`을 만들거나 자기 프로젝트 밖의 권한을 부여할 수 없고 사용자+멤버십은 한 트랜잭션으로 생성됩니다.
 - **감사 및 화면 접근 이력:**
   - 화면 진입마다 `page_access_logs` 기록 (IP, User-Agent, 메뉴 코드).
   - 주요 변경(설정·시크릿·계정·배치) 시 `audit_logs`에 `before_diff` / `after_diff` JSON 기록 ([AuditLogService.java](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/java/com/daram/admin/management/audit/AuditLogService.java)).
@@ -73,6 +80,7 @@
 | [V3__batch_governance.sql](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/resources/db/migration/V3__batch_governance.sql) | `batch_jobs`, `batch_trigger_commands`, `batch_job_executions`, `batch_distributed_locks`, `BATCH_GOVERNANCE` 메뉴(id=12) 및 샘플 배치 2종 시드 |
 | [V4__batch_execution_metrics.sql](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/resources/db/migration/V4__batch_execution_metrics.sql) | `batch_job_executions.metrics_json` 추가 (잡이 `ctx.addMetric()`으로 보고한 업무 지표, 예: 수신/저장 건수) |
 | [V5__batch_execution_heartbeat.sql](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/resources/db/migration/V5__batch_execution_heartbeat.sql) | `batch_job_executions.last_heartbeat_at` 추가 (SDK 실행 하트비트 시각, Worker Lost 판정 기준) |
+| [V6__project_rbac.sql](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/resources/db/migration/V6__project_rbac.sql) | `projects.status/archived_at/archived_by`(ACTIVE/ARCHIVED), `users.last_otp_code/last_otp_at`(OTP 재사용 방지), `project_members`(project_key+user_id 유니크, `project_role` OPERATOR/VIEWER, FK ON DELETE CASCADE), 기존 비-SUPER_ADMIN 사용자 전 프로젝트 이관, `PROJECT_MANAGEMENT` 메뉴(id=13), 감사 로그 메뉴 SUPER_ADMIN 전용화, 사용자 관리 메뉴에 멤버 API 패턴 추가 |
 | *(SDK 서비스 측 자동 생성)* | `daram_outbox_events` ([JdbcOutboxStore.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/outbox/JdbcOutboxStore.java)가 서비스 DB에 생성) |
 
 ---
@@ -81,8 +89,9 @@
 
 | 영역 | Base Path | 주요 엔드포인트 & 역할 | 인증/인가 |
 | :--- | :--- | :--- | :--- |
-| **인증 / 사용자** | `/api/v1/auth` | `POST /login/step1`, `POST /login/step2` (OTP), `GET /session`, `POST /logout`, `POST /page-access`, `GET/POST /users`, `POST /users/{id}/unlock`, `PUT /users/{id}/group`, `DELETE /users/{id}`, `POST /users/{id}/reset-password`, `GET /groups`, `GET /page-access-logs` | `login/*`, `session` 공개 / 나머지는 세션 + RBAC |
-| **프로젝트** | `/api/v1/projects` | `GET /`, `GET /{projectKey}`, `POST /` | 세션 + RBAC |
+| **인증 / 사용자** | `/api/v1/auth` | `POST /login/step1`, `POST /login/step2` (OTP), `GET /session`, `POST /logout`, `POST /page-access`, `GET/POST /users`, `POST /users/{id}/unlock`, `DELETE /users/{id}`, `POST /users/{id}/reset-password`, `GET /groups`, `GET /page-access-logs` | `login/*`, `session` 공개 / 나머지는 세션 + RBAC |
+| **프로젝트** | `/api/v1/projects` | `GET /`(멤버십 필터), `GET /{projectKey}`, `GET/POST /{projectKey}/members`, `GET /{projectKey}/members/lookup?username=`, `PUT/DELETE /{projectKey}/members/{userId}` | 세션 + 프로젝트 역할(멤버 API는 `OPERATOR`/`SUPER_ADMIN`) |
+| **프로젝트 관리** | `/api/v1/admin/projects` | `GET /`, `POST /`, `PUT /{projectKey}`, `POST /{projectKey}/archive`, `POST /{projectKey}/restore`, `GET /{projectKey}/deletion-preview`, `DELETE /{projectKey}` (OTP 재인증) | `SUPER_ADMIN` 전용 |
 | **설정 / 스냅샷** | `/api/v1/configs/{projectKey}/{envType}` | `GET/POST /draft`, `POST /validate`, `POST /request-approval`, `POST /approve`, `POST /reject`, `POST /publish`, `POST /rollback/{targetVersion}`, `GET /snapshots`, `GET /snapshots/latest` | 세션 + RBAC |
 | **시크릿** | `/api/v1/secrets/{projectKey}/{envType}` | `GET /`, `POST /` (등록/키 회전), `DELETE /{refId}` | 세션 + RBAC |
 | **모니터링 / 감사** | `/api/v1/monitoring`, `/api/v1/audit-logs` | `GET /monitoring/summary`, `/records`, `/records/{id}/payload`, `GET /audit-logs` | 세션 + RBAC |
