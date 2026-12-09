@@ -30,6 +30,7 @@ import java.util.stream.Collectors;
  *
  * <p>권한 상승·정보 노출 차단 규칙:
  * <ul>
+ *   <li>R12: OPERATOR 역할의 부여·변경·회수는 SUPER_ADMIN 전용. 운영자는 VIEWER 만 다룬다(OPERATOR 대상 → 403).</li>
  *   <li>요청자는 SUPER_ADMIN 이거나 해당 프로젝트(ACTIVE)의 OPERATOR 여야 한다 (읽기 포함, 아니면 403).</li>
  *   <li>신규 추가는 아이디 정확 일치({@link #add})로만 한다. 없는 아이디·SUPER_ADMIN 계정·요청자 자신은
  *       모두 동일한 404 로 응답해 존재 여부 외 정보(최고관리자 여부 등)를 구분할 수 없게 한다.</li>
@@ -78,6 +79,7 @@ public class ProjectMemberService {
         requireManager(actor, projectKey);
         lockProject(projectKey);
         requireManager(actor, projectKey);
+        requireMayGrant(actor, role);
 
         UserEntity target = (username == null || username.isBlank()) ? null
                 : userRepository.findByUsername(username).orElse(null);
@@ -106,6 +108,8 @@ public class ProjectMemberService {
         requireManager(actor, projectKey);
         ProjectMemberEntity member = existingMember(actor, projectKey, targetUserId);
         UserEntity target = existingTarget(member);
+        requireMayModify(actor, member);
+        requireMayGrant(actor, role);
 
         ProjectRole before = member.getProjectRole();
         if (before == role) {
@@ -133,6 +137,7 @@ public class ProjectMemberService {
         requireManager(actor, projectKey);
         ProjectMemberEntity member = existingMember(actor, projectKey, targetUserId);
         UserEntity target = existingTarget(member);
+        requireMayModify(actor, member);
 
         if (member.getProjectRole() == ProjectRole.OPERATOR) {
             requireOperatorRemains(actor, projectKey);
@@ -184,6 +189,20 @@ public class ProjectMemberService {
         }
         if (projectAccessService.roleOf(actor.getId(), projectKey).filter(r -> r == ProjectRole.OPERATOR).isEmpty()) {
             throw new SecurityException("이 프로젝트의 멤버를 관리할 권한이 없습니다. (프로젝트 OPERATOR 필요)");
+        }
+    }
+
+    /** R12: OPERATOR 역할 부여는 SUPER_ADMIN 전용. */
+    private void requireMayGrant(UserEntity actor, ProjectRole role) {
+        if (!isSuperAdmin(actor) && role == ProjectRole.OPERATOR) {
+            throw new SecurityException("운영자(OPERATOR) 권한은 최고관리자만 부여할 수 있습니다.");
+        }
+    }
+
+    /** R12: 비 SUPER_ADMIN 은 현재 VIEWER 인 멤버만 변경/회수할 수 있다. */
+    private void requireMayModify(UserEntity actor, ProjectMemberEntity member) {
+        if (!isSuperAdmin(actor) && member.getProjectRole() == ProjectRole.OPERATOR) {
+            throw new SecurityException("운영자(OPERATOR) 권한은 최고관리자만 변경할 수 있습니다.");
         }
     }
 

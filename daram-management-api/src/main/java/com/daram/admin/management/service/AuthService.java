@@ -304,6 +304,10 @@ public class AuthService {
             }
             Set<String> operatorKeys = projectAccessService.operatorProjectKeys(operator.getId());
             for (AuthDto.MembershipRequest m : memberships) {
+                // R12: OPERATOR 권한 부여는 최고관리자만 (부계정이 승인자가 되는 4-eyes 우회 차단)
+                if (m != null && m.getRole() == ProjectRole.OPERATOR) {
+                    throw new SecurityException("운영자(OPERATOR) 권한은 최고관리자만 부여할 수 있습니다.");
+                }
                 if (m == null || m.getProjectKey() == null || !operatorKeys.contains(m.getProjectKey())) {
                     throw new SecurityException("본인이 OPERATOR가 아닌 프로젝트에는 사용자를 등록할 수 없습니다.");
                 }

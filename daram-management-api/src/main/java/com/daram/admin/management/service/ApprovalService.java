@@ -4,11 +4,9 @@ import com.daram.admin.common.enums.DraftStatus;
 import com.daram.admin.common.enums.EnvironmentType;
 import com.daram.admin.management.domain.ConfigurationDraftEntity;
 import com.daram.admin.common.enums.RoleType;
-import com.daram.admin.management.domain.ProjectMemberEntity;
 import com.daram.admin.management.domain.ProjectRole;
 import com.daram.admin.management.domain.UserEntity;
 import com.daram.admin.management.repository.ConfigurationDraftRepository;
-import com.daram.admin.management.repository.ProjectMemberRepository;
 import com.daram.admin.management.repository.UserRepository;
 import com.daram.admin.management.security.project.ProjectAccessService;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +20,6 @@ public class ApprovalService {
     private final ConfigurationDraftRepository draftRepository;
     private final UserRepository userRepository;
     private final ProjectAccessService projectAccessService;
-    private final ProjectMemberRepository memberRepository;
 
     @Transactional
     public ConfigurationDraftEntity requestApproval(String projectKey, EnvironmentType envType, String requester) {
@@ -84,14 +81,6 @@ public class ApprovalService {
                 .filter(r -> r == ProjectRole.OPERATOR).isPresent();
         if (!operator) {
             throw new SecurityException("승인 권한이 없습니다: 프로젝트 OPERATOR 또는 SUPER_ADMIN만 승인/반려할 수 있습니다.");
-        }
-        // R10: 요청자가 직접 권한을 부여한 계정(요청자가 만든 부계정 등)은 요청자의 초안을 결정할 수 없다 (4-eyes 우회 방지)
-        boolean grantedByRequester = draft.getCreatedBy() != null
-                && memberRepository.findByProjectKeyAndUserId(projectKey, user.getId())
-                .map(ProjectMemberEntity::getGrantedBy)
-                .filter(g -> g.equalsIgnoreCase(draft.getCreatedBy())).isPresent();
-        if (grantedByRequester) {
-            throw new SecurityException("승인 권한이 없습니다: 요청자가 권한을 부여한 계정은 해당 요청자의 초안을 승인/반려할 수 없습니다.");
         }
     }
 }

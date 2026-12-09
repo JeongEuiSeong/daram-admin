@@ -157,6 +157,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
       const before = (roleTarget.projectRoles?.[p.projectKey] ?? '') as RoleChoice;
       const after = (roleDraft[p.projectKey] ?? '') as RoleChoice;
       if (before === after) continue;
+      if (!isSuper && before === 'OPERATOR') continue; // R12: 서버도 403 — UI 에서는 읽기 전용
       try {
         if (before === '' && after !== '') await addProjectMember(p.projectKey, roleTarget.username, after);
         else if (before !== '' && after === '') await revokeProjectMember(p.projectKey, roleTarget.id);
@@ -538,7 +539,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                           className="border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 font-medium"
                         >
                           <option value="">없음</option>
-                          <option value="OPERATOR">운영자 (OPERATOR)</option>
+                          {isSuper && <option value="OPERATOR">운영자 (OPERATOR)</option>}
                           <option value="VIEWER">조회자 (VIEWER)</option>
                         </select>
                       </div>
@@ -547,6 +548,9 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                       <div className="px-3 py-3 text-xs text-slate-400">위임 가능한 프로젝트가 없습니다.</div>
                     )}
                   </div>
+                  {!isSuper && (
+                    <p className="text-[10px] text-slate-400 mt-1">운영자 권한은 최고관리자만 부여할 수 있습니다.</p>
+                  )}
                 </div>
               )}
 
@@ -582,20 +586,35 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
               <b>'{roleTarget.username}'</b>의 프로젝트별 역할을 지정합니다. '없음'을 선택하면 접근 권한이 회수됩니다.
             </p>
             <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-64 overflow-y-auto">
-              {manageableProjects.map((p) => (
-                <div key={p.projectKey} className="flex items-center justify-between px-3 py-2 text-xs">
-                  <span className="font-mono text-slate-700">{p.projectKey}</span>
-                  <select
-                    value={roleDraft[p.projectKey] ?? ''}
-                    onChange={(e) => setRoleDraft((prev) => ({ ...prev, [p.projectKey]: e.target.value as RoleChoice }))}
-                    className="border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 font-medium"
-                  >
-                    <option value="">없음 (회수)</option>
-                    <option value="OPERATOR">운영자 (OPERATOR)</option>
-                    <option value="VIEWER">조회자 (VIEWER)</option>
-                  </select>
-                </div>
-              ))}
+              {manageableProjects.map((p) => {
+                // R12: 운영자(비 SUPER_ADMIN)는 대상의 OPERATOR 멤버십을 변경·회수할 수 없다 (읽기 전용 표시)
+                const locked = !isSuper && roleTarget.projectRoles?.[p.projectKey] === 'OPERATOR';
+                return (
+                  <div key={p.projectKey} className="px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-slate-700">{p.projectKey}</span>
+                      {locked ? (
+                        <span className="font-mono text-[10px] font-bold px-2 py-1 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
+                          운영자 (OPERATOR) · 변경 불가
+                        </span>
+                      ) : (
+                        <select
+                          value={roleDraft[p.projectKey] ?? ''}
+                          onChange={(e) => setRoleDraft((prev) => ({ ...prev, [p.projectKey]: e.target.value as RoleChoice }))}
+                          className="border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 font-medium"
+                        >
+                          <option value="">없음 (회수)</option>
+                          {isSuper && <option value="OPERATOR">운영자 (OPERATOR)</option>}
+                          <option value="VIEWER">조회자 (VIEWER)</option>
+                        </select>
+                      )}
+                    </div>
+                    {locked && (
+                      <p className="text-[10px] text-slate-400 mt-1">운영자 권한은 최고관리자만 변경할 수 있습니다.</p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
             <div className="flex gap-2 pt-4 mt-4 border-t border-slate-100">
               <button
@@ -678,9 +697,12 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                   onChange={(e) => setExRole(e.target.value as ProjectRole)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 font-bold"
                 >
-                  <option value="OPERATOR">운영자 (OPERATOR)</option>
+                  {isSuper && <option value="OPERATOR">운영자 (OPERATOR)</option>}
                   <option value="VIEWER">조회자 (VIEWER)</option>
                 </select>
+                {!isSuper && (
+                  <p className="text-[10px] text-slate-400 mt-1">운영자 권한은 최고관리자만 부여할 수 있습니다.</p>
+                )}
               </div>
               <div className="flex gap-2 pt-3 border-t border-slate-100">
                 <button

@@ -97,9 +97,9 @@ class ProjectMemberServiceTest {
         assertThat(roleIn("sample-service", otherOnly)).contains(VIEWER);
         assertThat(auditCount("GRANT_PROJECT_ROLE")).isEqualTo(1);
 
-        memberService.changeRole("sample-service", otherOnly, OPERATOR, "operator1");
-        assertThat(roleIn("sample-service", otherOnly)).contains(OPERATOR);
-        assertThat(auditCount("CHANGE_PROJECT_ROLE")).isEqualTo(1);
+        // 운영자가 VIEWER 멤버를 VIEWER 로 두는 변경은 무변경(no-op) — OPERATOR 승격은 R12 로 거부(별도 테스트)
+        memberService.changeRole("sample-service", otherOnly, VIEWER, "operator1");
+        assertThat(roleIn("sample-service", otherOnly)).contains(VIEWER);
         // 이미 멤버면 추가는 409
         assertThatThrownBy(() -> memberService.add("sample-service", "other_only", VIEWER, "operator1"))
                 .isInstanceOf(IllegalStateException.class);
@@ -129,11 +129,11 @@ class ProjectMemberServiceTest {
     @Test
     @DisplayName("SUPER_ADMIN 계정은 누구도 멤버로 지정할 수 없다 (없는 사용자와 동일한 404)")
     void cannotTargetSuperAdmin() {
-        assertThatThrownBy(() -> memberService.add("sample-service", "admin", OPERATOR, "operator1"))
+        assertThatThrownBy(() -> memberService.add("sample-service", "admin", VIEWER, "operator1"))
                 .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
         assertThatThrownBy(() -> memberService.add("sample-service", "admin", OPERATOR, "admin"))
                 .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
-        assertThatThrownBy(() -> memberService.changeRole("sample-service", admin, OPERATOR, "operator1"))
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", admin, VIEWER, "operator1"))
                 .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
         assertThat(memberRepository.findByUserId(admin)).isEmpty();
     }
@@ -155,19 +155,74 @@ class ProjectMemberServiceTest {
     }
 
     @Test
-    @DisplayName("비 SUPER_ADMIN은 프로젝트의 마지막 OPERATOR를 없앨 수 없다 / SUPER_ADMIN은 가능")
-    void cannotRemoveLastOperatorOfProject() {
+    @DisplayName("SUPER_ADMIN은 마지막 OPERATOR도 회수할 수 있다 (비 SUPER_ADMIN은 OPERATOR 대상 자체가 403)")
+    void superAdminCanRemoveLastOperator() {
         // sample-service OPERATOR: operator1, locked_user
-        memberService.revoke("sample-service", lockedUser, "operator1");
+        memberService.revoke("sample-service", lockedUser, "admin");
         assertThat(roleIn("sample-service", lockedUser)).isEmpty();
         assertThat(auditCount("REVOKE_PROJECT_ROLE")).isEqualTo(1);
-        // 남은 운영자는 operator1 자신뿐 → self 이므로 거부(404)
-        assertThatThrownBy(() -> memberService.changeRole("sample-service", op1, VIEWER, "operator1"))
-                .isInstanceOf(NoSuchElementException.class);
-        assertThat(memberRepository.countByProjectKeyAndProjectRole("sample-service", OPERATOR)).isEqualTo(1);
-        // SUPER_ADMIN은 마지막 운영자도 회수 가능
         memberService.revoke("sample-service", op1, "admin");
         assertThat(memberRepository.countByProjectKeyAndProjectRole("sample-service", OPERATOR)).isZero();
+    }
+
+    @Test
+    @DisplayName("R12: 운영자가 OPERATOR 를 add 하면 403 (멤버십·대상 존재 여부와 무관)")
+    void operatorCannotAddOperator() {
+        assertThatThrownBy(() -> memberService.add("sample-service", "other_only", OPERATOR, "operator1"))
+                .isInstanceOf(SecurityException.class);
+        assertThat(roleIn("sample-service", otherOnly)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("R12: 운영자는 VIEWER 를 OPERATOR 로 승격할 수 없다 (403)")
+    void operatorCannotPromoteViewer() {
+        memberService.add("sample-service", "other_only", VIEWER, "operator1");
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", otherOnly, OPERATOR, "operator1"))
+                .isInstanceOf(SecurityException.class);
+        assertThat(roleIn("sample-service", otherOnly)).contains(VIEWER);
+    }
+
+    @Test
+    @DisplayName("R12: 운영자는 OPERATOR 멤버를 변경(강등)·회수할 수 없다 (403, 변화 없음)")
+    void operatorCannotChangeOrRevokeOperator() {
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", lockedUser, VIEWER, "operator1"))
+                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> memberService.revoke("sample-service", lockedUser, "operator1"))
+                .isInstanceOf(SecurityException.class);
+        assertThat(roleIn("sample-service", lockedUser)).contains(OPERATOR);
+        assertThat(auditCount("REVOKE_PROJECT_ROLE")).isZero();
+        assertThat(auditCount("CHANGE_PROJECT_ROLE")).isZero();
+    }
+
+    @Test
+    @DisplayName("R12: 운영자는 VIEWER 멤버를 회수할 수 있다")
+    void operatorCanRevokeViewer() {
+        memberService.add("sample-service", "other_only", VIEWER, "operator1");
+        memberService.revoke("sample-service", otherOnly, "operator1");
+        assertThat(roleIn("sample-service", otherOnly)).isEmpty();
+        assertThat(auditCount("REVOKE_PROJECT_ROLE")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("R12: SUPER_ADMIN 은 OPERATOR 를 추가·승격·강등·회수할 수 있다")
+    void superAdminManagesOperators() {
+        assertThat(memberService.add("sample-service", "other_only", OPERATOR, "admin").role()).isEqualTo(OPERATOR);
+        assertThat(memberService.changeRole("sample-service", otherOnly, VIEWER, "admin").role()).isEqualTo(VIEWER);
+        assertThat(memberService.changeRole("sample-service", otherOnly, OPERATOR, "admin").role()).isEqualTo(OPERATOR);
+        memberService.revoke("sample-service", otherOnly, "admin");
+        assertThat(roleIn("sample-service", otherOnly)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("R12: 운영자가 OPERATOR 멤버십이 포함된 사용자 생성 요청 시 403, 사용자 생성 없음")
+    void operatorCreateUserWithOperatorMembershipRejected() {
+        assertThatThrownBy(() -> authService.createUser(req("newbie", List.of(m("sample-service", OPERATOR))), "operator1"))
+                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> authService.createUser(
+                req("newbie2", List.of(m("sample-service", VIEWER), m("sample-service", OPERATOR))), "operator1"))
+                .isInstanceOf(SecurityException.class);
+        assertThat(userRepository.existsByUsername("newbie")).isFalse();
+        assertThat(userRepository.existsByUsername("newbie2")).isFalse();
     }
 
     @Test
@@ -370,8 +425,8 @@ class ProjectMemberServiceTest {
         assertThat(roleIn("sample-service", otherOnly)).contains(VIEWER);
         mvc.perform(put("/api/v1/projects/sample-service/members/" + otherOnly).session(op)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"OPERATOR\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.role").value("OPERATOR"));
+                .andExpect(status().isForbidden());
+        assertThat(roleIn("sample-service", otherOnly)).contains(VIEWER);
         mvc.perform(delete("/api/v1/projects/sample-service/members/" + otherOnly).session(op))
                 .andExpect(status().isOk());
         assertThat(roleIn("sample-service", otherOnly)).isEmpty();

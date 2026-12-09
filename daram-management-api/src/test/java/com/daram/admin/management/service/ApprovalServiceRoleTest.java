@@ -93,32 +93,33 @@ class ApprovalServiceRoleTest {
         assertThat(approvalService.reject(KEY, ENV, "admin", "r").getStatus()).isEqualTo(DraftStatus.REJECTED);
     }
 
-    private void addOperator(String username, String grantedBy) {
+    private void addMember(String username, ProjectRole role, String grantedBy) {
         UserEntity u = userRepository.saveAndFlush(UserEntity.builder()
-                .username(username).passwordHash("x").email(username + "@example.com").role(RoleType.OPERATOR).build());
+                .username(username).passwordHash("x").email(username + "@example.com")
+                .role(role == ProjectRole.OPERATOR ? RoleType.OPERATOR : RoleType.VIEWER).build());
         memberRepository.saveAndFlush(ProjectMemberEntity.builder()
-                .projectKey(KEY).userId(u.getId()).projectRole(ProjectRole.OPERATOR).grantedBy(grantedBy).build());
+                .projectKey(KEY).userId(u.getId()).projectRole(role).grantedBy(grantedBy).build());
     }
 
     @Test
-    @DisplayName("R10: 요청자가 권한을 부여한 OPERATOR(부계정)는 승인/반려할 수 없다")
-    void requesterGrantedOperatorRejected() {
-        addOperator("sock-op", "operator1");
-        assertThatThrownBy(() -> approvalService.approve(KEY, ENV, "sock-op")).isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> approvalService.reject(KEY, ENV, "sock-op", "r")).isInstanceOf(SecurityException.class);
-    }
-
-    @Test
-    @DisplayName("R10: 다른 사람(admin)이 권한을 부여한 OPERATOR는 승인할 수 있다")
-    void operatorGrantedByAdminCanApprove() {
-        addOperator("colleague-op", "admin");
+    @DisplayName("R12: 요청자가 아닌 프로젝트 OPERATOR는 승인할 수 있다")
+    void otherOperatorCanApprove() {
+        addMember("colleague-op", ProjectRole.OPERATOR, "admin");
         assertThat(approvalService.approve(KEY, ENV, "colleague-op").getStatus()).isEqualTo(DraftStatus.APPROVED);
     }
 
     @Test
-    @DisplayName("R10: seed 가 부여한 OPERATOR는 반려할 수 있다")
-    void operatorGrantedBySeedCanReject() {
-        addOperator("seed-op", "seed");
-        assertThat(approvalService.reject(KEY, ENV, "seed-op", "r").getStatus()).isEqualTo(DraftStatus.REJECTED);
+    @DisplayName("R12: 요청자가 아닌 프로젝트 OPERATOR는 반려할 수 있다")
+    void otherOperatorCanReject() {
+        addMember("colleague-op", ProjectRole.OPERATOR, "admin");
+        assertThat(approvalService.reject(KEY, ENV, "colleague-op", "r").getStatus()).isEqualTo(DraftStatus.REJECTED);
+    }
+
+    @Test
+    @DisplayName("R12: 운영자가 만든 부계정(VIEWER 멤버)은 승인/반려할 수 없다")
+    void viewerSockpuppetCannotDecide() {
+        addMember("sock-viewer", ProjectRole.VIEWER, "operator1");
+        assertThatThrownBy(() -> approvalService.approve(KEY, ENV, "sock-viewer")).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> approvalService.reject(KEY, ENV, "sock-viewer", "r")).isInstanceOf(SecurityException.class);
     }
 }
