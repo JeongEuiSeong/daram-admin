@@ -12,16 +12,12 @@ import {
 
 const API_BASE = '/api/v1';
 
+/** 실패(네트워크/비정상 응답)는 빈 목록과 구분되도록 예외를 던진다. */
 export async function fetchProjects(): Promise<Project[]> {
-  try {
-    const res = await fetch(`${API_BASE}/projects`);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : [];
-  } catch (e) {
-    console.error('Failed to fetch projects', e);
-    return [];
-  }
+  const res = await fetch(`${API_BASE}/projects`);
+  if (!res.ok) throw new Error(`프로젝트 목록 조회 실패 (${res.status})`);
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
 }
 
 export async function fetchDraft(projectKey: string, envType: EnvironmentType): Promise<DraftEntity | null> {

@@ -319,8 +319,10 @@ public class AuthService {
             if (!seenKeys.add(m.getProjectKey())) {
                 throw new IllegalArgumentException("같은 프로젝트가 중복 지정되었습니다: " + m.getProjectKey());
             }
-            if (!projectRepository.existsByProjectKey(m.getProjectKey())) {
-                throw new IllegalArgumentException("존재하지 않는 프로젝트입니다: " + m.getProjectKey());
+            ProjectEntity target = projectRepository.findByProjectKey(m.getProjectKey())
+                    .orElseThrow(() -> new IllegalArgumentException("존재하지 않는 프로젝트입니다: " + m.getProjectKey()));
+            if (target.getStatus() == ProjectStatus.ARCHIVED) {
+                throw new IllegalArgumentException("보관(ARCHIVED)된 프로젝트에는 멤버십을 지정할 수 없습니다: " + m.getProjectKey());
             }
         }
         if (request.getUsername() == null || request.getUsername().isBlank()) {
@@ -342,7 +344,7 @@ public class AuthService {
         } else {
             role = RoleType.VIEWER;
         }
-        String otpSecret = TotpUtil.generateSecretKey();
+        // R9: otpSecret 은 비워 두어 최초 로그인 시 REQUIRE_OTP_SETUP(QR 등록) 흐름을 타게 한다.
         UserEntity newUser = UserEntity.builder()
                 .username(request.getUsername())
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
@@ -351,7 +353,6 @@ public class AuthService {
                 .groupId(role == RoleType.SUPER_ADMIN ? 1L : 2L)
                 .status(UserStatus.ACTIVE)
                 .failedLoginAttempts(0)
-                .otpSecret(otpSecret)
                 .otpEnabled(true)
                 .passwordChangedAt(Instant.now())
                 .build();

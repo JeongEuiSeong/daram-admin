@@ -218,6 +218,28 @@ class ProjectMemberServiceTest {
     }
 
     @Test
+    @DisplayName("보관(ARCHIVED) 프로젝트에는 SUPER_ADMIN 포함 누구도 멤버십을 지정해 사용자를 만들 수 없다")
+    void createUserRejectsArchivedProject() {
+        ProjectEntity archived = projectRepository.saveAndFlush(ProjectEntity.builder()
+                .projectKey("p-arch").name("Archived").status(com.daram.admin.management.domain.ProjectStatus.ARCHIVED).build());
+        assertThat(archived.getStatus()).isEqualTo(com.daram.admin.management.domain.ProjectStatus.ARCHIVED);
+        assertThatThrownBy(() -> authService.createUser(req("newbie", List.of(m("p-arch", VIEWER))), "admin"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(userRepository.existsByUsername("newbie")).isFalse();
+    }
+
+    @Test
+    @DisplayName("R9: createUser 로 만든 사용자는 첫 로그인에서 REQUIRE_OTP_SETUP + QR 을 받는다")
+    void createdUserEnrollsOtpAtFirstLogin() {
+        UserEntity created = authService.createUser(req("newbie", List.of(m("sample-service", VIEWER))), "operator1");
+        assertThat(created.getOtpSecret()).isNull();
+        AuthDto.Step1Response res = authService.loginStep1(new AuthDto.LoginRequest("newbie", PW),
+                new org.springframework.mock.web.MockHttpServletRequest());
+        assertThat(res.getStep()).isEqualTo("REQUIRE_OTP_SETUP");
+        assertThat(res.getQrCodeUrl()).isNotBlank();
+    }
+
+    @Test
     @DisplayName("운영자 목록: 자기 운영 프로젝트 사용자만, 역할도 그 프로젝트 것만, SUPER_ADMIN 미노출")
     void operatorListSeesOnlyOwnProjectUsersAndRoles() {
         List<AuthDto.UserSummaryDto> list = authService.listUsers("operator1");

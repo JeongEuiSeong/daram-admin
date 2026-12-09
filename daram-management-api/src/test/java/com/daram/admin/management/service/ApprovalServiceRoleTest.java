@@ -92,4 +92,33 @@ class ApprovalServiceRoleTest {
     void superAdminCanReject() {
         assertThat(approvalService.reject(KEY, ENV, "admin", "r").getStatus()).isEqualTo(DraftStatus.REJECTED);
     }
+
+    private void addOperator(String username, String grantedBy) {
+        UserEntity u = userRepository.saveAndFlush(UserEntity.builder()
+                .username(username).passwordHash("x").email(username + "@example.com").role(RoleType.OPERATOR).build());
+        memberRepository.saveAndFlush(ProjectMemberEntity.builder()
+                .projectKey(KEY).userId(u.getId()).projectRole(ProjectRole.OPERATOR).grantedBy(grantedBy).build());
+    }
+
+    @Test
+    @DisplayName("R10: 요청자가 권한을 부여한 OPERATOR(부계정)는 승인/반려할 수 없다")
+    void requesterGrantedOperatorRejected() {
+        addOperator("sock-op", "operator1");
+        assertThatThrownBy(() -> approvalService.approve(KEY, ENV, "sock-op")).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> approvalService.reject(KEY, ENV, "sock-op", "r")).isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    @DisplayName("R10: 다른 사람(admin)이 권한을 부여한 OPERATOR는 승인할 수 있다")
+    void operatorGrantedByAdminCanApprove() {
+        addOperator("colleague-op", "admin");
+        assertThat(approvalService.approve(KEY, ENV, "colleague-op").getStatus()).isEqualTo(DraftStatus.APPROVED);
+    }
+
+    @Test
+    @DisplayName("R10: seed 가 부여한 OPERATOR는 반려할 수 있다")
+    void operatorGrantedBySeedCanReject() {
+        addOperator("seed-op", "seed");
+        assertThat(approvalService.reject(KEY, ENV, "seed-op", "r").getStatus()).isEqualTo(DraftStatus.REJECTED);
+    }
 }

@@ -60,7 +60,7 @@ flowchart TB
 | [`daram-management-api`](file:///Users/jes/workspace/daram-admin/daram-management-api/pom.xml) | O | `8080` | Control Plane 백엔드 (인증/2FA/RBAC, 설정 머징/검증/승인/스냅샷, 시크릿 봉투 암호화, 텔레메트리 수집, 배치 거버넌스 & 중앙 DB 락) |
 | [`daram-sdk-spring-boot-starter`](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/pom.xml) | O | - | 각 서비스에 탑재하는 임베디드 Spring Boot Starter SDK (동기화, `@Idempotent`, Outbox, Saga, `PartnerApiClient`, `@DaramBatchJob`) |
 | [`daram-test-agent`](file:///Users/jes/workspace/daram-admin/daram-test-agent/pom.xml) | O | `8089` | 폐쇄망/특정 네트워크 존에서 DNS/TCP/TLS 연결 진단 및 사전 API 테스트를 수행하는 독립 에이전트 |
-| [`daram-admin-ui`](file:///Users/jes/workspace/daram-admin/daram-admin-ui/package.json) | 별도(Vite) | `3000` | React 18 + TypeScript + TailwindCSS 기반 관리자 웹 콘솔 (12개 RBAC 메뉴 제공) |
+| [`daram-admin-ui`](file:///Users/jes/workspace/daram-admin/daram-admin-ui/package.json) | 별도(Vite) | `3000` | React 18 + TypeScript + TailwindCSS 기반 관리자 웹 콘솔 (13개 RBAC 메뉴 제공) |
 | [`sample-receiver-service`](file:///Users/jes/workspace/daram-admin/sample-receiver-service/pom.xml) | 독립 `pom.xml` | `8081` | Daram SDK를 실제로 소비하는 실증용 비즈니스 & 배치 서비스 (주문 Saga/Outbox/Idempotent, Outbound PG 호출, Mock PG, 샘플 배치 2종 포함) |
 | [`docker`](file:///Users/jes/workspace/daram-admin/docker/docker-compose.yml) | - | - | 로컬 인프라/컨테이너 구성용 Compose 정의 |
 | `data/` | `.gitignore` | - | 로컬 파일 모드 H2 DB(`daramdb.mv.db`) 및 SDK 로컬 스냅샷 저장 위치 |

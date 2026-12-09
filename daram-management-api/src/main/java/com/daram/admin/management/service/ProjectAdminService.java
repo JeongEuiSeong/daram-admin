@@ -184,7 +184,9 @@ public class ProjectAdminService {
      */
     @Transactional
     public Map<String, Long> deletePermanently(String key, DeleteProjectRequest request, String actorUsername) {
-        ProjectEntity project = find(key);
+        // 행 잠금: 동시 restore 가 ARCHIVED 검사와 삭제 사이에 끼어들지 못하게 한다.
+        ProjectEntity project = projectRepository.findByProjectKeyForUpdate(key)
+                .orElseThrow(() -> new IllegalArgumentException("프로젝트를 찾을 수 없습니다: " + key));
 
         if (request == null || !key.equals(request.confirmProjectKey())) {
             throw reject(key, actorUsername, "확인용 projectKey 가 일치하지 않습니다.");

@@ -43,6 +43,7 @@ export const App: React.FC = () => {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [projectsError, setProjectsError] = useState(false);
   const [selectedProject, setSelectedProject] = useState<string>('');
   const [selectedEnv, setSelectedEnv] = useState<EnvironmentType>('DEV');
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
@@ -59,8 +60,9 @@ export const App: React.FC = () => {
   }, []);
 
   // 프로젝트 목록 로드 (보관된 프로젝트는 선택 대상에서 제외, 선택값이 사라지면 첫 항목으로)
-  const loadProjects = () =>
-    fetchProjects()
+  const loadProjects = () => {
+    setProjectsError(false);
+    return fetchProjects()
       .then((data) => {
         const active = (data || []).filter((p) => p.status !== 'ARCHIVED');
         setProjects(active);
@@ -68,8 +70,12 @@ export const App: React.FC = () => {
           active.some((p) => p.projectKey === prev) ? prev : active[0]?.projectKey ?? ''
         );
       })
-      .catch(() => {})
+      .catch((e) => {
+        console.error('Failed to fetch projects', e);
+        setProjectsError(true);
+      })
       .finally(() => setProjectsLoaded(true));
+  };
 
   useEffect(() => {
     if (currentUser) {
@@ -77,6 +83,7 @@ export const App: React.FC = () => {
     } else {
       setProjects([]);
       setProjectsLoaded(false);
+      setProjectsError(false);
       setSelectedProject('');
     }
   }, [currentUser?.userId]);
@@ -152,7 +159,26 @@ export const App: React.FC = () => {
 
     // 프로젝트 선택이 필요 없는 화면 (프로젝트 0개여도 접근 가능)
     const projectAgnostic = currentTab === 'project-management' || currentTab === 'user-management' || currentTab === 'audit-logs';
-    if (projectsLoaded && projects.length === 0 && !projectAgnostic) {
+    if (projectsLoaded && projectsError && projects.length === 0 && !projectAgnostic) {
+      return (
+        <div className="h-96 flex flex-col items-center justify-center text-center p-6 bg-white rounded-2xl border border-slate-200 shadow-sm">
+          <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-full flex items-center justify-center mb-3">
+            <FolderX size={36} />
+          </div>
+          <h3 className="text-lg font-bold text-slate-900">프로젝트 목록을 불러오지 못했습니다</h3>
+          <p className="text-xs text-slate-500 mt-1 max-w-sm">
+            네트워크 또는 서버 오류일 수 있습니다. 잠시 후 다시 시도하세요.
+          </p>
+          <button
+            onClick={() => { setProjectsLoaded(false); loadProjects(); }}
+            className="mt-5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm"
+          >
+            다시 시도
+          </button>
+        </div>
+      );
+    }
+    if (projectsLoaded && !projectsError && projects.length === 0 && !projectAgnostic) {
       return (
         <div className="h-96 flex flex-col items-center justify-center text-center p-6 bg-white rounded-2xl border border-slate-200 shadow-sm">
           <div className="w-16 h-16 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center mb-3">
