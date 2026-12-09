@@ -21,18 +21,22 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 
 import static com.daram.admin.management.domain.ProjectRole.OPERATOR;
 import static com.daram.admin.management.domain.ProjectRole.VIEWER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -86,45 +90,68 @@ class ProjectMemberServiceTest {
     @Test
     @DisplayName("운영자는 자기 운영 프로젝트에만 역할을 부여할 수 있다")
     void operatorCanGrantOwnProjectOnly() {
-        MemberDto granted = memberService.upsert("sample-service", otherOnly, VIEWER, "operator1");
+        MemberDto granted = memberService.add("sample-service", "other_only", VIEWER, "operator1");
         assertThat(granted.role()).isEqualTo(VIEWER);
         assertThat(granted.username()).isEqualTo("other_only");
         assertThat(granted.grantedBy()).isEqualTo("operator1");
         assertThat(roleIn("sample-service", otherOnly)).contains(VIEWER);
         assertThat(auditCount("GRANT_PROJECT_ROLE")).isEqualTo(1);
 
-        memberService.upsert("sample-service", otherOnly, OPERATOR, "operator1");
+        memberService.changeRole("sample-service", otherOnly, OPERATOR, "operator1");
         assertThat(roleIn("sample-service", otherOnly)).contains(OPERATOR);
         assertThat(auditCount("CHANGE_PROJECT_ROLE")).isEqualTo(1);
+        // 이미 멤버면 추가는 409
+        assertThatThrownBy(() -> memberService.add("sample-service", "other_only", VIEWER, "operator1"))
+                .isInstanceOf(IllegalStateException.class);
 
-        assertThatThrownBy(() -> memberService.upsert("p-other", viewer1, VIEWER, "operator1"))
+        assertThatThrownBy(() -> memberService.add("p-other", "viewer1", VIEWER, "operator1"))
                 .isInstanceOf(SecurityException.class);
         assertThat(roleIn("p-other", viewer1)).isEmpty();
         assertThatThrownBy(() -> memberService.revoke("p-other", otherOnly, "operator1"))
                 .isInstanceOf(SecurityException.class);
         // VIEWER는 자기 프로젝트에서도 멤버 관리 불가
-        assertThatThrownBy(() -> memberService.upsert("sample-service", otherOnly, VIEWER, "viewer1"))
+        assertThatThrownBy(() -> memberService.add("sample-service", "other_only", VIEWER, "viewer1"))
                 .isInstanceOf(SecurityException.class);
     }
 
     @Test
-    @DisplayName("운영자는 자기 자신의 역할을 바꾸거나 회수할 수 없다")
+    @DisplayName("운영자는 자기 자신을 추가·변경·회수할 수 없다 (404로 응답)")
     void operatorCannotChangeSelf() {
-        assertThatThrownBy(() -> memberService.upsert("sample-service", op1, VIEWER, "operator1"))
-                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", op1, VIEWER, "operator1"))
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
         assertThatThrownBy(() -> memberService.revoke("sample-service", op1, "operator1"))
-                .isInstanceOf(SecurityException.class);
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
+        assertThatThrownBy(() -> memberService.add("sample-service", "operator1", VIEWER, "operator1"))
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
         assertThat(roleIn("sample-service", op1)).contains(OPERATOR);
     }
 
     @Test
-    @DisplayName("SUPER_ADMIN 계정은 누구도 멤버로 지정할 수 없다")
+    @DisplayName("SUPER_ADMIN 계정은 누구도 멤버로 지정할 수 없다 (없는 사용자와 동일한 404)")
     void cannotTargetSuperAdmin() {
-        assertThatThrownBy(() -> memberService.upsert("sample-service", admin, OPERATOR, "operator1"))
-                .isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> memberService.upsert("sample-service", admin, OPERATOR, "admin"))
-                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> memberService.add("sample-service", "admin", OPERATOR, "operator1"))
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
+        assertThatThrownBy(() -> memberService.add("sample-service", "admin", OPERATOR, "admin"))
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", admin, OPERATOR, "operator1"))
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
         assertThat(memberRepository.findByUserId(admin)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("변경·회수는 이 프로젝트의 기존 멤버만 대상: 다른 프로젝트 사용자 id는 404, 멤버십 생성 없음")
+    void changeAndRevokeOnlyExistingMembers() {
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", otherOnly, VIEWER, "operator1"))
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
+        assertThatThrownBy(() -> memberService.revoke("sample-service", otherOnly, "operator1"))
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", 999_999L, VIEWER, "operator1"))
+                .isInstanceOf(NoSuchElementException.class).hasMessage(ProjectMemberService.TARGET_NOT_FOUND);
+        assertThat(roleIn("sample-service", otherOnly)).isEmpty();
+        // SUPER_ADMIN도 PUT으로 신규 추가는 불가
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", otherOnly, VIEWER, "admin"))
+                .isInstanceOf(NoSuchElementException.class);
+        assertThat(roleIn("sample-service", otherOnly)).isEmpty();
     }
 
     @Test
@@ -134,9 +161,9 @@ class ProjectMemberServiceTest {
         memberService.revoke("sample-service", lockedUser, "operator1");
         assertThat(roleIn("sample-service", lockedUser)).isEmpty();
         assertThat(auditCount("REVOKE_PROJECT_ROLE")).isEqualTo(1);
-        // 남은 운영자는 operator1 자신뿐 → self 이므로 403
-        assertThatThrownBy(() -> memberService.upsert("sample-service", op1, VIEWER, "operator1"))
-                .isInstanceOf(SecurityException.class);
+        // 남은 운영자는 operator1 자신뿐 → self 이므로 거부(404)
+        assertThatThrownBy(() -> memberService.changeRole("sample-service", op1, VIEWER, "operator1"))
+                .isInstanceOf(NoSuchElementException.class);
         assertThat(memberRepository.countByProjectKeyAndProjectRole("sample-service", OPERATOR)).isEqualTo(1);
         // SUPER_ADMIN은 마지막 운영자도 회수 가능
         memberService.revoke("sample-service", op1, "admin");
@@ -199,11 +226,25 @@ class ProjectMemberServiceTest {
                 .doesNotContain("other_only", "admin");
         AuthDto.UserSummaryDto sharedDto = list.stream().filter(u -> u.getUsername().equals("shared_user")).findFirst().orElseThrow();
         assertThat(sharedDto.getProjectRoles()).isEqualTo(Map.of("sample-service", VIEWER));
+        // 전역 role(OPERATOR — p-other 운영자임이 드러남) 대신 보이는 역할에서 파생, 계정 단위 필드 비노출
+        assertThat(sharedDto.getRole()).isEqualTo(RoleType.VIEWER);
+        assertThat(sharedDto.getFailedLoginAttempts()).isNull();
+        assertThat(sharedDto.getLockedAt()).isNull();
+        assertThat(sharedDto.getLastLoginAt()).isNull();
+        assertThat(sharedDto.getPasswordChangedAt()).isNull();
+        assertThat(sharedDto.getGroupId()).isNull();
+        assertThat(sharedDto.getGroupName()).isNull();
+        assertThat(sharedDto.getOtpEnabled()).isNull();
+        AuthDto.UserSummaryDto opDto = list.stream().filter(u -> u.getUsername().equals("operator1")).findFirst().orElseThrow();
+        assertThat(opDto.getRole()).isEqualTo(RoleType.OPERATOR);
 
         List<AuthDto.UserSummaryDto> all = authService.listUsers("admin");
         assertThat(all.stream().map(AuthDto.UserSummaryDto::getUsername)).contains("admin", "other_only");
         AuthDto.UserSummaryDto sharedAll = all.stream().filter(u -> u.getUsername().equals("shared_user")).findFirst().orElseThrow();
         assertThat(sharedAll.getProjectRoles()).isEqualTo(Map.of("sample-service", VIEWER, "p-other", OPERATOR));
+        assertThat(sharedAll.getRole()).isEqualTo(RoleType.OPERATOR);
+        assertThat(sharedAll.getFailedLoginAttempts()).isNotNull();
+        assertThat(sharedAll.getGroupId()).isNotNull();
     }
 
     @Test
@@ -263,19 +304,62 @@ class ProjectMemberServiceTest {
     @Test
     @DisplayName("멤버 API(HTTP): 운영자는 남의 프로젝트 403, 자기 자신 403, SUPER_ADMIN 대상 403")
     void memberEndpointsEnforceRules() throws Exception {
-        mvc.perform(put("/api/v1/projects/p-other/members/" + viewer1).session(fixtures.loginAs("operator1"))
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"OPERATOR\"}"))
+        MockHttpSession op = fixtures.loginAs("operator1");
+        // 남의 프로젝트: 인터셉터 403
+        mvc.perform(post("/api/v1/projects/p-other/members").session(op)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"viewer1\",\"role\":\"OPERATOR\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(put("/api/v1/projects/sample-service/members/" + op1).session(fixtures.loginAs("operator1"))
+
+        // userId 순회 수집 차단: 다른 프로젝트에만 속한 사용자 id → 404, 본문에 아이디/이메일 없음, 멤버십 생성 없음
+        String nonMemberPut = mvc.perform(put("/api/v1/projects/sample-service/members/" + otherOnly).session(op)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"VIEWER\"}"))
-                .andExpect(status().isForbidden());
-        mvc.perform(put("/api/v1/projects/sample-service/members/" + admin).session(fixtures.loginAs("operator1"))
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"OPERATOR\"}"))
-                .andExpect(status().isForbidden());
-        mvc.perform(put("/api/v1/projects/sample-service/members/" + otherOnly).session(fixtures.loginAs("operator1"))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        assertThat(nonMemberPut).doesNotContain("other_only").doesNotContain("@daram.local");
+        String nonMemberDelete = mvc.perform(delete("/api/v1/projects/sample-service/members/" + otherOnly).session(op))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        assertThat(roleIn("sample-service", otherOnly)).isEmpty();
+
+        // SUPER_ADMIN id · 없는 id · 자기 자신 → 동일한 404 본문
+        String superPut = mvc.perform(put("/api/v1/projects/sample-service/members/" + admin).session(op)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"VIEWER\"}"))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        String missingPut = mvc.perform(put("/api/v1/projects/sample-service/members/999999").session(op)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"VIEWER\"}"))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        String selfPut = mvc.perform(put("/api/v1/projects/sample-service/members/" + op1).session(op)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"VIEWER\"}"))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        assertThat(List.of(superPut, missingPut, selfPut, nonMemberPut, nonMemberDelete)).containsOnly(superPut);
+
+        // POST(아이디): 없는 아이디 · SUPER_ADMIN · 자기 자신 → 동일한 404 본문
+        String missingPost = postMember(op, "no_such_user").andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        String superPost = postMember(op, "admin").andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        String selfPost = postMember(op, "operator1").andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(List.of(superPost, selfPost)).containsOnly(missingPost);
+        assertThat(missingPost).isEqualTo(superPut);
+
+        // 실제 사용자 아이디로 추가 → 멤버십 생성, 이후 PUT으로 역할 변경 가능
+        postMember(op, "other_only").andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value("other_only"))
+                .andExpect(jsonPath("$.role").value("VIEWER"));
+        assertThat(roleIn("sample-service", otherOnly)).contains(VIEWER);
+        mvc.perform(put("/api/v1/projects/sample-service/members/" + otherOnly).session(op)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"OPERATOR\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("OPERATOR"));
+        mvc.perform(delete("/api/v1/projects/sample-service/members/" + otherOnly).session(op))
+                .andExpect(status().isOk());
+        assertThat(roleIn("sample-service", otherOnly)).isEmpty();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions postMember(MockHttpSession session, String username)
+            throws Exception {
+        return mvc.perform(post("/api/v1/projects/sample-service/members").session(session)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"username\":\"" + username + "\",\"role\":\"VIEWER\"}"));
     }
 
     // ---- helpers ----

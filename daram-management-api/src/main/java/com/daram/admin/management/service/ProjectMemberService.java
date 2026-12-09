@@ -28,18 +28,24 @@ import java.util.stream.Collectors;
 /**
  * 프로젝트 멤버 관리 (SUPER_ADMIN 또는 해당 프로젝트 OPERATOR).
  *
- * <p>권한 상승 차단 규칙 (위반 시 {@link SecurityException} → 403):
+ * <p>권한 상승·정보 노출 차단 규칙:
  * <ul>
- *   <li>요청자는 SUPER_ADMIN 이거나 해당 프로젝트(ACTIVE)의 OPERATOR 여야 한다 (읽기 API 포함).</li>
- *   <li>대상이 SUPER_ADMIN 계정이면 누구도 멤버로 지정·변경·회수할 수 없다.</li>
- *   <li>비 SUPER_ADMIN 요청자는 자기 자신을 대상으로 할 수 없다.</li>
+ *   <li>요청자는 SUPER_ADMIN 이거나 해당 프로젝트(ACTIVE)의 OPERATOR 여야 한다 (읽기 포함, 아니면 403).</li>
+ *   <li>신규 추가는 아이디 정확 일치({@link #add})로만 한다. 없는 아이디·SUPER_ADMIN 계정·요청자 자신은
+ *       모두 동일한 404 로 응답해 존재 여부 외 정보(최고관리자 여부 등)를 구분할 수 없게 한다.</li>
+ *   <li>역할 변경·회수({@link #changeRole}, {@link #revoke})는 이미 이 프로젝트의 멤버인 사용자만 대상으로 한다.
+ *       그 외 userId(없음·SUPER_ADMIN·다른 프로젝트 소속)와 비 SUPER_ADMIN 요청자 자신은 동일한 404.
+ *       userId 순회로 다른 프로젝트 사용자의 아이디·이메일을 수집할 수 없다.</li>
  * </ul>
  * 비 SUPER_ADMIN 요청자의 변경 결과 프로젝트 OPERATOR가 0명이 되면 {@link IllegalStateException} → 409.
- * 같은 프로젝트의 멤버 변경은 프로젝트 행 쓰기 잠금으로 직렬화해 동시 상호 강등을 막는다.
+ * 같은 프로젝트의 멤버 변경은 프로젝트 행 쓰기 잠금으로 직렬화하고, 잠금 후 요청자 역할을 재확인한다.
  */
 @Service
 @RequiredArgsConstructor
 public class ProjectMemberService {
+
+    /** 대상 없음·SUPER_ADMIN·자기 자신·비멤버 모두에 쓰는 동일 메시지 (응답 본문으로 구분 불가). */
+    public static final String TARGET_NOT_FOUND = "대상 사용자를 찾을 수 없습니다.";
 
     private final ProjectMemberRepository memberRepository;
     private final ProjectRepository projectRepository;
@@ -64,28 +70,43 @@ public class ProjectMemberService {
                 .toList();
     }
 
+    /** 신규 멤버 추가 (아이디 정확 일치). 이미 멤버면 409 — 역할 변경은 {@link #changeRole}. */
     @Transactional
-    public MemberDto upsert(String projectKey, Long targetUserId, ProjectRole role, String actorUsername) {
-        if (role == null) {
-            throw new IllegalArgumentException("역할(role)은 OPERATOR 또는 VIEWER 여야 합니다.");
-        }
+    public MemberDto add(String projectKey, String username, ProjectRole role, String actorUsername) {
+        requireRole(role);
         UserEntity actor = actor(actorUsername);
+        requireManager(actor, projectKey);
         lockProject(projectKey);
         requireManager(actor, projectKey);
-        UserEntity target = target(actor, targetUserId);
 
-        Optional<ProjectMemberEntity> existing = memberRepository.findByProjectKeyAndUserId(projectKey, targetUserId);
-        if (existing.isEmpty()) {
-            ProjectMemberEntity saved = memberRepository.save(ProjectMemberEntity.builder()
-                    .projectKey(projectKey).userId(targetUserId).projectRole(role).grantedBy(actorUsername)
-                    .createdAt(Instant.now(clock)).updatedAt(Instant.now(clock)).build());
-            auditLogService.log("GRANT_PROJECT_ROLE", "ProjectMember", projectKey + ":" + target.getUsername(),
-                    actorUsername, "{\"projectKey\":\"" + projectKey + "\",\"user\":\"" + target.getUsername()
-                            + "\",\"role\":\"" + role + "\"}");
-            return toDto(saved, target);
+        UserEntity target = (username == null || username.isBlank()) ? null
+                : userRepository.findByUsername(username).orElse(null);
+        if (target == null || isSuperAdmin(target) || target.getId().equals(actor.getId())) {
+            throw new NoSuchElementException(TARGET_NOT_FOUND);
         }
+        if (memberRepository.findByProjectKeyAndUserId(projectKey, target.getId()).isPresent()) {
+            throw new IllegalStateException("이미 이 프로젝트의 멤버입니다. 역할 변경을 사용하세요.");
+        }
+        ProjectMemberEntity saved = memberRepository.save(ProjectMemberEntity.builder()
+                .projectKey(projectKey).userId(target.getId()).projectRole(role).grantedBy(actorUsername)
+                .createdAt(Instant.now(clock)).updatedAt(Instant.now(clock)).build());
+        auditLogService.log("GRANT_PROJECT_ROLE", "ProjectMember", projectKey + ":" + target.getUsername(),
+                actorUsername, "{\"projectKey\":\"" + projectKey + "\",\"user\":\"" + target.getUsername()
+                        + "\",\"role\":\"" + role + "\"}");
+        return toDto(saved, target);
+    }
 
-        ProjectMemberEntity member = existing.get();
+    /** 기존 멤버의 역할 변경. 이 프로젝트 멤버가 아닌 userId 는 404. */
+    @Transactional
+    public MemberDto changeRole(String projectKey, Long targetUserId, ProjectRole role, String actorUsername) {
+        requireRole(role);
+        UserEntity actor = actor(actorUsername);
+        requireManager(actor, projectKey);
+        lockProject(projectKey);
+        requireManager(actor, projectKey);
+        ProjectMemberEntity member = existingMember(actor, projectKey, targetUserId);
+        UserEntity target = existingTarget(member);
+
         ProjectRole before = member.getProjectRole();
         if (before == role) {
             return toDto(member, target);
@@ -103,15 +124,16 @@ public class ProjectMemberService {
         return toDto(member, target);
     }
 
+    /** 기존 멤버 회수. 이 프로젝트 멤버가 아닌 userId 는 404. */
     @Transactional
     public void revoke(String projectKey, Long targetUserId, String actorUsername) {
         UserEntity actor = actor(actorUsername);
+        requireManager(actor, projectKey);
         lockProject(projectKey);
         requireManager(actor, projectKey);
-        UserEntity target = target(actor, targetUserId);
+        ProjectMemberEntity member = existingMember(actor, projectKey, targetUserId);
+        UserEntity target = existingTarget(member);
 
-        ProjectMemberEntity member = memberRepository.findByProjectKeyAndUserId(projectKey, targetUserId)
-                .orElseThrow(() -> new NoSuchElementException("해당 프로젝트의 멤버가 아닙니다."));
         if (member.getProjectRole() == ProjectRole.OPERATOR) {
             requireOperatorRemains(actor, projectKey);
         }
@@ -135,6 +157,12 @@ public class ProjectMemberService {
         return userRepository.findByUsername(username)
                 .filter(u -> u.getRole() != RoleType.SUPER_ADMIN)
                 .map(u -> new UserLookupDto(u.getId(), u.getUsername()));
+    }
+
+    private static void requireRole(ProjectRole role) {
+        if (role == null) {
+            throw new IllegalArgumentException("역할(role)은 OPERATOR 또는 VIEWER 여야 합니다.");
+        }
     }
 
     private UserEntity actor(String actorUsername) {
@@ -170,19 +198,19 @@ public class ProjectMemberService {
                 .orElseThrow(() -> new NoSuchElementException("프로젝트를 찾을 수 없습니다: " + projectKey));
     }
 
-    private UserEntity target(UserEntity actor, Long targetUserId) {
-        if (targetUserId == null) {
-            throw new IllegalArgumentException("대상 사용자 ID가 필요합니다.");
+    /** 이 프로젝트의 기존 멤버십. 없거나 비 SUPER_ADMIN 요청자 자신이면 동일한 404. */
+    private ProjectMemberEntity existingMember(UserEntity actor, String projectKey, Long targetUserId) {
+        if (targetUserId == null || (!isSuperAdmin(actor) && actor.getId().equals(targetUserId))) {
+            throw new NoSuchElementException(TARGET_NOT_FOUND);
         }
-        UserEntity target = userRepository.findById(targetUserId)
-                .orElseThrow(() -> new NoSuchElementException("대상 사용자를 찾을 수 없습니다."));
-        if (isSuperAdmin(target)) {
-            throw new SecurityException("최고관리자 계정은 프로젝트 멤버로 지정하거나 변경할 수 없습니다.");
-        }
-        if (!isSuperAdmin(actor) && actor.getId().equals(target.getId())) {
-            throw new SecurityException("자기 자신의 프로젝트 역할은 변경하거나 회수할 수 없습니다.");
-        }
-        return target;
+        return memberRepository.findByProjectKeyAndUserId(projectKey, targetUserId)
+                .orElseThrow(() -> new NoSuchElementException(TARGET_NOT_FOUND));
+    }
+
+    private UserEntity existingTarget(ProjectMemberEntity member) {
+        return userRepository.findById(member.getUserId())
+                .filter(u -> !isSuperAdmin(u))
+                .orElseThrow(() -> new NoSuchElementException(TARGET_NOT_FOUND));
     }
 
     /** 대상 OPERATOR를 제거·강등한 뒤에도 OPERATOR가 1명 이상 남아야 한다 (SUPER_ADMIN 예외). */

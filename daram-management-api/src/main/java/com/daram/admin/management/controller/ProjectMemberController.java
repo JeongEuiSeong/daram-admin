@@ -1,6 +1,7 @@
 package com.daram.admin.management.controller;
 
-import com.daram.admin.management.dto.ProjectMemberDto.UpsertMemberRequest;
+import com.daram.admin.management.dto.ProjectMemberDto.AddMemberRequest;
+import com.daram.admin.management.dto.ProjectMemberDto.ChangeRoleRequest;
 import com.daram.admin.management.security.SessionUsers;
 import com.daram.admin.management.service.ProjectMemberService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,12 +42,23 @@ public class ProjectMemberController {
                 .orElseGet(() -> error(HttpStatus.NOT_FOUND, "NOT_FOUND", "일치하는 사용자가 없습니다.")));
     }
 
+    /** 신규 멤버 추가: 아이디 정확 일치만. 없는 아이디·SUPER_ADMIN·자기 자신은 동일한 404. */
+    @PostMapping
+    public ResponseEntity<?> add(@PathVariable("projectKey") String projectKey,
+                                 @RequestBody AddMemberRequest request,
+                                 HttpServletRequest http) {
+        return handle(() -> ResponseEntity.ok(memberService.add(projectKey,
+                request != null ? request.username() : null, request != null ? request.role() : null,
+                SessionUsers.currentUsername(http))));
+    }
+
+    /** 기존 멤버 역할 변경: 이 프로젝트 멤버가 아닌 userId 는 404. */
     @PutMapping("/{userId}")
-    public ResponseEntity<?> upsert(@PathVariable("projectKey") String projectKey,
-                                    @PathVariable("userId") Long userId,
-                                    @RequestBody UpsertMemberRequest request,
-                                    HttpServletRequest http) {
-        return handle(() -> ResponseEntity.ok(memberService.upsert(projectKey, userId,
+    public ResponseEntity<?> changeRole(@PathVariable("projectKey") String projectKey,
+                                        @PathVariable("userId") Long userId,
+                                        @RequestBody ChangeRoleRequest request,
+                                        HttpServletRequest http) {
+        return handle(() -> ResponseEntity.ok(memberService.changeRole(projectKey, userId,
                 request != null ? request.role() : null, SessionUsers.currentUsername(http))));
     }
 

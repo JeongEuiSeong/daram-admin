@@ -464,6 +464,7 @@ public class AuthService {
      * 사용자 목록.
      * SUPER_ADMIN: 전체 사용자 + 전체 멤버십.
      * 어느 프로젝트든 OPERATOR: 자기 운영 프로젝트에 멤버십이 있는 비 SUPER_ADMIN 사용자만, projectRoles 도 그 프로젝트로 제한.
+     * 운영자 뷰의 role 은 보이는 projectRoles 에서 파생하고, 계정 단위 필드(잠금·로그인·비밀번호·그룹·OTP)는 null.
      * 그 외(VIEWER 전용·멤버십 없음): SecurityException(403).
      */
     @Transactional(readOnly = true)
@@ -499,6 +500,23 @@ public class AuthService {
         groupRepository.findAll().forEach(g -> groupNames.put(g.getId(), g.getGroupName()));
 
         List<AuthDto.UserSummaryDto> list = new ArrayList<>();
+        if (actor.getRole() != RoleType.SUPER_ADMIN) {
+            // 운영자 뷰: 전역 users.role(다른 프로젝트 역할이 드러남)과 조치할 수 없는 계정 단위 필드를 노출하지 않는다.
+            for (UserEntity u : users) {
+                Map<String, ProjectRole> visible = rolesByUser.getOrDefault(u.getId(), Map.of());
+                list.add(AuthDto.UserSummaryDto.builder()
+                        .id(u.getId())
+                        .username(u.getUsername())
+                        .email(u.getEmail())
+                        .role(visible.containsValue(ProjectRole.OPERATOR) ? RoleType.OPERATOR : RoleType.VIEWER)
+                        .status(u.getStatus())
+                        .createdAt(u.getCreatedAt())
+                        .projectRoles(visible)
+                        .build());
+            }
+            list.sort(Comparator.comparing(AuthDto.UserSummaryDto::getUsername));
+            return list;
+        }
         for (UserEntity u : users) {
             list.add(AuthDto.UserSummaryDto.builder()
                     .id(u.getId())

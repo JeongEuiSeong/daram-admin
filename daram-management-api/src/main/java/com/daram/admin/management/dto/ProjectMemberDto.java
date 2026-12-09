@@ -18,6 +18,11 @@ public final class ProjectMemberDto {
     public record UserLookupDto(Long id, String username) {
     }
 
-    public record UpsertMemberRequest(ProjectRole role) {
+    /** 신규 멤버 추가 (아이디 정확 일치). */
+    public record AddMemberRequest(String username, ProjectRole role) {
+    }
+
+    /** 기존 멤버 역할 변경. */
+    public record ChangeRoleRequest(ProjectRole role) {
     }
 }
