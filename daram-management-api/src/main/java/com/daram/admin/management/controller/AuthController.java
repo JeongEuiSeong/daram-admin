@@ -5,6 +5,7 @@ import com.daram.admin.management.domain.UserEntity;
 import com.daram.admin.management.domain.UserGroupEntity;
 import com.daram.admin.management.dto.AuthDto;
 import com.daram.admin.management.repository.PageAccessLogRepository;
+import com.daram.admin.management.security.project.ProjectAgnostic;
 import com.daram.admin.management.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -19,7 +20,12 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 인증·계정 관리 API. 프로젝트와 무관(@ProjectAgnostic)하며, 비 SUPER_ADMIN은 인터셉터의 전역 허용 목록
+ * (session/logout/page-access, users GET·POST)만 호출할 수 있다. 로그인/TOTP 경로는 공개 경로.
+ */
 @RestController
+@ProjectAgnostic
 @RequestMapping("/api/v1/auth")
 @RequiredArgsConstructor
 @Slf4j

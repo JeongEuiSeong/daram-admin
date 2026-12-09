@@ -3,13 +3,19 @@ package com.daram.admin.management.controller;
 import com.daram.admin.management.audit.AuditLogService;
 import com.daram.admin.management.domain.ProjectEntity;
 import com.daram.admin.management.repository.ProjectRepository;
+import com.daram.admin.management.security.project.ProjectAgnostic;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * 프로젝트 목록/단건. 단건은 경로 {projectKey}로 멤버십 검사, 목록은 전역 허용 목록(GET).
+ * POST는 전역 허용 목록에 없으므로 SUPER_ADMIN 전용.
+ */
 @RestController
+@ProjectAgnostic
 @RequestMapping("/api/v1/projects")
 @RequiredArgsConstructor
 public class ProjectController {

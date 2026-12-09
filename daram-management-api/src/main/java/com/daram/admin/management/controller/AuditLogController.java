@@ -2,6 +2,7 @@ package com.daram.admin.management.controller;
 
 import com.daram.admin.management.domain.AuditLogEntity;
 import com.daram.admin.management.repository.AuditLogRepository;
+import com.daram.admin.management.security.project.ProjectAgnostic;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -12,7 +13,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/** 전역 감사 로그 조회. 전역 허용 목록에 없으므로 SUPER_ADMIN 전용. */
 @RestController
+@ProjectAgnostic
 @RequestMapping("/api/v1/audit-logs")
 @RequiredArgsConstructor
 public class AuditLogController {

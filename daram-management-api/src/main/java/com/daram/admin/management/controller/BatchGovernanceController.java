@@ -3,6 +3,7 @@ package com.daram.admin.management.controller;
 import com.daram.admin.common.enums.EnvironmentType;
 import com.daram.admin.management.dto.AuthDto;
 import com.daram.admin.management.dto.BatchDto;
+import com.daram.admin.management.security.project.ProjectAgnostic;
 import com.daram.admin.management.service.AuthService;
 import com.daram.admin.management.service.BatchGovernanceService;
 import jakarta.servlet.http.HttpSession;
@@ -137,6 +138,7 @@ public class BatchGovernanceController {
         return ResponseEntity.ok(batchGovernanceService.listExecutions(projectKey, envType, jobKey, limit));
     }
 
+    @ProjectAgnostic
     @GetMapping("/cron-preview")
     public ResponseEntity<BatchDto.CronPreviewResponse> previewCron(
             @RequestParam(name = "cron", required = false) String cron) {

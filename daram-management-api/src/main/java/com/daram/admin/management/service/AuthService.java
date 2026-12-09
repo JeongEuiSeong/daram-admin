@@ -176,12 +176,26 @@ public class AuthService {
         // 중복 로그인 방지: 동일 계정의 기존 접속 세션 즉각 강제 파기!
         sessionControlManager.registerSession(username, session);
 
+        AuthDto.LoginSuccessResponse response = buildSessionUser(user);
+
+        session.setAttribute(SESSION_USER_KEY, response);
+
+        auditLogService.logWithContext("LOGIN_SUCCESS", "User", username, username,
+                "2FA Authentication succeeded. Session created with 15m timeout", clientIp, userAgent, null, null, null, 200, null, null);
+
+        return response;
+    }
+
+    /**
+     * 로그인 성공 시 세션에 저장할 사용자 DTO를 구성한다 (허용 메뉴 + 그룹 정보).
+     */
+    public AuthDto.LoginSuccessResponse buildSessionUser(UserEntity user) {
         // 허용 메뉴 권한 계산
         List<AuthDto.MenuPermissionDto> allowedMenus = getMenusForUser(user);
 
         UserGroupEntity group = user.getGroupId() != null ? groupRepository.findById(user.getGroupId()).orElse(null) : null;
 
-        AuthDto.LoginSuccessResponse response = AuthDto.LoginSuccessResponse.builder()
+        return AuthDto.LoginSuccessResponse.builder()
                 .userId(user.getId())
                 .username(user.getUsername())
                 .email(user.getEmail())
@@ -191,13 +205,6 @@ public class AuthService {
                 .allowedMenus(allowedMenus)
                 .lastLoginAt(user.getLastLoginAt())
                 .build();
-
-        session.setAttribute(SESSION_USER_KEY, response);
-
-        auditLogService.logWithContext("LOGIN_SUCCESS", "User", username, username,
-                "2FA Authentication succeeded. Session created with 15m timeout", clientIp, userAgent, null, null, null, 200, null, null);
-
-        return response;
     }
 
     /**

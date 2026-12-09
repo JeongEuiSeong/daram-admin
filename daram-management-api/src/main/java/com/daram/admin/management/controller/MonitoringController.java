@@ -6,6 +6,8 @@ import com.daram.admin.management.domain.ApiCallPayloadEntity;
 import com.daram.admin.management.domain.ApiCallRecordEntity;
 import com.daram.admin.management.repository.ApiCallPayloadRepository;
 import com.daram.admin.management.repository.ApiCallRecordRepository;
+import com.daram.admin.management.security.project.ApiCallRecordProjectKeyResolver;
+import com.daram.admin.management.security.project.ProjectScoped;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -47,6 +49,7 @@ public class MonitoringController {
     /**
      * PRD 11.4 & 13.3: 상세 Body 조회 시 감사 로그 기록 필수
      */
+    @ProjectScoped(resolver = ApiCallRecordProjectKeyResolver.class)
     @GetMapping("/records/{recordId}/payload")
     public ResponseEntity<ApiCallPayloadEntity> getPayload(
             @PathVariable("recordId") Long recordId,
