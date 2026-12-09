@@ -93,6 +93,18 @@ export async function rejectDraft(projectKey: string, envType: EnvironmentType, 
     headers: { 'Content-Type': 'application/json', 'X-Operator': approver },
     body: JSON.stringify({ reason }),
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || '반려 처리에 실패했습니다.');
+  }
+  return res.json();
+}
+
+/** 최신 배포 스냅샷 (배포 이력이 없으면 null) — Draft 변경 요약의 비교 기준 */
+export async function fetchLatestSnapshot(projectKey: string, envType: EnvironmentType): Promise<SnapshotEntity | null> {
+  const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/snapshots/latest`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error('최신 배포 스냅샷을 불러오지 못했습니다.');
   return res.json();
 }
 

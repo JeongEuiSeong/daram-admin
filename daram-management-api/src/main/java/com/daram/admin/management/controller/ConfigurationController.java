@@ -76,12 +76,16 @@ public class ConfigurationController {
     }
 
     @PostMapping("/reject")
-    public ResponseEntity<ConfigurationDraftEntity> reject(
+    public ResponseEntity<?> reject(
             @PathVariable("projectKey") String projectKey,
             @PathVariable("envType") EnvironmentType envType,
             @RequestBody(required = false) Map<String, String> body,
             @RequestHeader(name = "X-Operator", defaultValue = "approver") String approver) {
-        String reason = body != null ? body.getOrDefault("reason", "No reason provided") : "No reason provided";
+        String reason = body != null && body.get("reason") != null ? body.get("reason").trim() : "";
+        if (reason.isEmpty()) {
+            // 반려 사유는 작성자 피드백 + 감사 추적의 핵심 근거이므로 필수
+            return ResponseEntity.badRequest().body(Map.of("message", "반려 사유를 입력해야 합니다."));
+        }
         ConfigurationDraftEntity draft = approvalService.reject(projectKey, envType, approver, reason);
         auditLogService.log("REJECT_DRAFT", "Draft", projectKey + ":" + envType, approver, "Rejected: " + reason);
         return ResponseEntity.ok(draft);

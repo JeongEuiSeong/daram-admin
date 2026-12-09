@@ -61,6 +61,7 @@ flowchart TB
 | **보안 & 인가** | **단일 인증 세션 기반 작업자 식별 일원화** | React Context, HttpOnly Session Cookie, Audit Trail Sync | 프로토타입 단계의 헤더 모의(Mock) 작업자 선택기를 완전 제거하고, 2FA 실로그인 세션 기반으로 작업자 신원을 일원화하여 금융 감사 추적의 무결성 보장 |
 | **보안 & 인가** | **권한 기반 화면별 등록/수정 가드 (Fine-grained RBAC UI Guard)** | React Props, RBAC Token Context, Backend RbacAccessInterceptor, MenuPermission (`canWrite`) | 조회 전용 운영자(`VIEWER_GROUP` 등)가 무단으로 비즈니스 정책이나 API 설정을 변경할 수 없도록 UI 등록/수정/삭제 버튼을 동적으로 비활성화하고, 비인가 REST 호출은 백엔드 인터셉터에서 403 Forbidden으로 2중 원천 차단 |
 | **형상 관리** | **Feature Flag & System Policy 동적 등록/수정/Kill-Switch** | React Modal, Draft Pipeline, Dynamic JSON State, In-line Editing | 코드 재배포 없이 런타임에 점진적 롤아웃(Canary), 화이트리스트 타겟팅, 긴급 Kill-Switch 및 타입 안전(String, Number, Boolean, JSON) 운영 정책을 실시간 등록/수정 |
+| **형상 관리** | **배포 승인용 변경 요약(Semantic Config Diff) & 반려 사유 필수화** | 식별자 기반 배열 매칭 Diff(`systemId`/`apiId`/`flagKey`/`policyKey`), 최신 스냅샷 기준 비교(`/snapshots/latest`), 무변경 Publish 차단, 반려 사유 필수 검증(400) | 승인 화면이 Draft 전체 JSON만 덤프해 승인자가 "직전 배포 대비 무엇이 바뀌었나"를 알 수 없어 승인이 형식적 절차로 전락하고, 반려 사유가 하드코딩되어 실제 반려 근거가 감사 로그에 남지 않던 문제를 섹션별 추가/변경/삭제 요약과 사유 입력 강제로 해결 |
 | **연동 거버넌스** | **외부 시스템 & API 엔드포인트 계층적 형상 등록/수정** | Hierarchical Tree View, Resilience4j Parameters Form, Draft Persistence | External System $\rightarrow$ API Group $\rightarrow$ Individual API 3단계 계층 구조 및 장애 격리(Timeout, Retry, CircuitBreaker, RateLimit) 파라미터를 관리 콘솔에서 직관적으로 등록/수정 |
 | **연동 거버넌스** | **인증 방식·시크릿 Ref·요청 형식 UI ↔ 백엔드 계약 정합화** | TypeScript Union Type ↔ Java Enum 1:1 매핑, Legacy 값 자동 교정, Secret Ref Selector, Header JSON 검증, StaticValidationService | UI가 백엔드 `AuthType` enum에 없는 값(`NONE`, `BEARER_TOKEN`)을 저장해 Draft 검증이 실패하고, 시크릿 연결·헤더 입력 수단이 없어 실제 외부 API(공공데이터포털 XML API 등)를 콘솔만으로 운영 전환할 수 없던 문제 해결 |
 | **금융권 보안** | **시크릿 참조 암호화 등록 및 키 회전 (Secret Envelope Key Rotation)** | AES-256-GCM Envelope Encryption, DEK/KEK Re-encryption, Audit Log | 외부 결제 API 키 등 보안 인증정보를 DB 평문 노출 없이 안전하게 등록하고, 주기적인 보안 규정 준수를 위한 키 회전(Key Rotation) 및 즉시 삭제 지원 |
@@ -155,6 +156,21 @@ flowchart TB
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
   - 프론트엔드에서 조작이 발생하더라도 백엔드 인터셉터에서 트랜잭션 시작 전에 403 차단.
   - 모든 형상 변경은 즉시 배포되지 않고 Draft(초안) 상태로 원자적 저장된 후 정적 검증(Validation) 및 승인(Approval) 파이프라인을 거치도록 설계되어 운영 실수 방지.
+
+#### 6) 배포 승인용 변경 요약 (Semantic Config Diff) & 반려 사유 필수화
+- **존재 이유 (Problem & Why):**
+  - PROD 승인 화면(`DraftPublishPage`)이 Draft `contentJson` 전체를 그대로 덤프해, 설정이 커질수록 승인자가 "현재 배포본 대비 무엇이 바뀌는가"를 찾을 수 없었습니다. 내용을 확인할 수 없는 승인은 4-eyes 통제를 형식적 절차로 만듭니다.
+  - 반려 버튼의 사유가 고정 문자열(`'부적절한 타임아웃 설정'`)로 전송되어, 실제 반려 근거가 작성자 피드백·감사 로그 어디에도 남지 않았습니다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **최신 배포 스냅샷 기준 비교:** 기존 `GET /configs/{project}/{env}/snapshots/latest`를 비교 기준으로 사용해 백엔드 변경 없이 프런트엔드에서 Diff를 계산(`utils/configDiff.ts`). 배포 이력이 없으면 전체를 신규로 표시.
+  - **식별자 기반 배열 매칭:** `systemId → groupId → apiId`, `flagKey`, `policyKey` 등 식별자로 배열 원소를 매칭해 순서 변경을 변경으로 오인하지 않고, 한쪽에만 있는 엔티티는 하위 필드를 펼치지 않고 "추가/삭제" 한 줄(이름 포함)로 요약. 경로는 `molit-openapi › default › bld-title › resilienceConfig › readTimeoutMs : 10000 → 15000` 형태.
+  - **노이즈 제거:** `snapshotId`·`version`·`publishedAt` 등 배포 메타데이터와 `projectId`/`environment` 식별 정보는 비교 제외, `null`·빈 객체·빈 배열은 동일 취급해 직렬화 차이로 인한 가짜 변경 차단.
+  - **무변경 Publish 차단:** 배포본과 동일하면 "배포할 변경 사항 없음"을 표시하고 Publish 버튼을 비활성화. 원본 JSON은 디버깅용으로 접힌 상태로 유지.
+  - **반려 사유 필수화:** 반려 시 사유 입력 패널(최대 500자)을 띄우고, 백엔드 `/reject`도 공백 사유를 `400 Bad Request`로 거부해 UI 우회 호출까지 차단.
+- **적용 기술 및 라이브러리:** React 18 `useMemo`, TypeScript, 안정 정렬 직렬화(`stableStringify`) 기반 값 비교, Spring MVC `ResponseEntity` 검증.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - 비교 기준 스냅샷 조회 실패 시 "전체 신규"로 오표시하지 않고 경고와 함께 원본 JSON으로 폴백.
+  - Diff 계산이 실패하면 Publish를 막지 않음(최종 판단은 서버 정적 검증) — 화면 보조 기능이 배포 경로의 단일 장애점이 되지 않도록 설계.
 
 ---
 
@@ -282,6 +298,7 @@ flowchart TB
   6. `DaramBatchCoordinatorTest`: DB Cron 변경(`v1` $\rightarrow$ `v2`) 시 기존 `ScheduledFuture` 취소 및 재스케줄링, Kill-Switch 비활성화 시 즉시 해제, 락 획득 실패 시 `SKIPPED_LOCKED` 보고 검증
   7. `DaramBatchCoordinatorTest` / `BatchGovernanceServiceTest` (실행 하트비트): 장시간 실행 중 락 연장(최초 획득 + 연장 2회 이상)·진행률 RUNNING 보고, 종료 보고 이후 하트비트 정지(경합 없음), 최근 하트비트가 있으면 시작 30분 경과·락 부재여도 Worker Lost 미판정, 무응답 실행만 회수, Worker Lost 오판 실행의 하트비트 자가 복구, 정상 종료 후 늦은 RUNNING 보고 무시 검증
   8. `DaramManagementApiTests` (연동 계약): Admin UI가 저장하는 인증/시크릿/헤더 Draft JSON의 무손실 역직렬화, 비표준 인증 값(`NONE`) 거부, 시스템 단위 `secretReference` 미존재 Ref 정적 검증 차단
+  9. 배포 승인 변경 요약 (`configDiff.ts`, 실데이터 검증): 운영 DB의 `ysg/DEV` Draft ↔ 최신 스냅샷 v9 비교 시 변경 0건(무변경 Publish 차단), v5 대비 신규 API 4건·정책 1건 추가 정확 검출, API 순서 역전 + `readTimeoutMs` 변경 + 플래그 추가 합성 케이스에서 순서 변경 오탐 없이 2건만 검출, 배포 이력 없음 시 엔티티 단위 신규 표시
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.
