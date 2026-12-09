@@ -47,6 +47,7 @@ public class ProjectAdminService {
 
     public static final Pattern PROJECT_KEY_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9-]{2,63}$");
     public static final Duration DELETE_WAIT = Duration.ofDays(7);
+    public static final int MAX_REAUTH_OTP_FAILURES = 5;
     public static final Duration HEARTBEAT_WINDOW = Duration.ofMinutes(10);
 
     /**
@@ -190,7 +191,9 @@ public class ProjectAdminService {
                     + String.join(", ", failed.stream().map(Precondition::code).toList()));
         }
         if (!authService.verifyOtpForReauth(actorUsername, request.otpCode())) {
-            throw reject(key, actorUsername, "OTP 가 올바르지 않거나 이미 사용된 코드입니다.");
+            String reason = "OTP 가 올바르지 않거나 이미 사용된 코드입니다.";
+            reject(key, actorUsername, reason);
+            throw new ReauthOtpException(reason);
         }
 
         // JPA 영속성 컨텍스트의 미반영 변경을 DB 에 내린 뒤 JDBC 로 일괄 삭제 (같은 트랜잭션)

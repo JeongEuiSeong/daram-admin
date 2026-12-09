@@ -36,6 +36,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final SessionControlManager sessionControlManager;
     private final AuditLogService auditLogService;
+    private final java.time.Clock clock;
 
     /**
      * 1단계 로그인: ID & PW 검증
@@ -205,7 +206,7 @@ public class AuthService {
             return false;
         }
         if (otpCode.equals(user.getLastOtpCode()) && user.getLastOtpAt() != null
-                && Duration.between(user.getLastOtpAt(), Instant.now()).compareTo(OTP_REUSE_WINDOW) < 0) {
+                && Duration.between(user.getLastOtpAt(), Instant.now(clock)).compareTo(OTP_REUSE_WINDOW) < 0) {
             return false;
         }
         recordOtpUse(user, otpCode);
@@ -215,7 +216,7 @@ public class AuthService {
 
     private void recordOtpUse(UserEntity user, String otpCode) {
         user.setLastOtpCode(otpCode);
-        user.setLastOtpAt(Instant.now());
+        user.setLastOtpAt(Instant.now(clock));
     }
 
     /**

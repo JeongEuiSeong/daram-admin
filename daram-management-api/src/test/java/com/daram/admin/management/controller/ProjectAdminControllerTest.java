@@ -14,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import static org.mockito.Mockito.when;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -32,8 +33,68 @@ class ProjectAdminControllerTest {
     @Autowired private SessionFixtures fixtures;
     @Autowired private ProjectRepository projectRepository;
 
+    @Autowired private com.daram.admin.management.repository.AuditLogRepository auditLogRepository;
+    @org.springframework.boot.test.mock.mockito.MockBean private java.time.Clock clock;
+
+    private String wrongOtp() {
+        return String.format("%06d", (com.daram.admin.management.security.totp.TotpUtil.generateCurrentCode("JBSWY3DPEHPK3PXP") + 7) % 1_000_000);
+    }
+
+    private String validOtp() {
+        return String.format("%06d", com.daram.admin.management.security.totp.TotpUtil.generateCurrentCode("JBSWY3DPEHPK3PXP"));
+    }
+
+    private void archivedLongAgo(String key) {
+        projectRepository.saveAndFlush(ProjectEntity.builder().projectKey(key).name(key)
+                .status(com.daram.admin.management.domain.ProjectStatus.ARCHIVED)
+                .archivedAt(java.time.Instant.now().minus(java.time.Duration.ofDays(8))).archivedBy("admin").build());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions deleteWith(
+            org.springframework.mock.web.MockHttpSession s, String key, String otp) throws Exception {
+        return mvc.perform(delete("/api/v1/admin/projects/" + key).session(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"confirmProjectKey\":\"" + key + "\",\"otpCode\":\"" + otp + "\"}"));
+    }
+
+    @Test
+    @DisplayName("재인증 OTP 5회 연속 실패 시 세션 파기 + REAUTH_OTP_LOCKOUT, 이후 요청은 401")
+    void fiveWrongOtpsInvalidateSession() throws Exception {
+        archivedLongAgo("p-brute");
+        var admin = fixtures.loginAs("admin");
+        for (int i = 0; i < 4; i++) {
+            deleteWith(admin, "p-brute", wrongOtp()).andExpect(status().isConflict());
+        }
+        deleteWith(admin, "p-brute", wrongOtp()).andExpect(status().isLocked())
+                .andExpect(jsonPath("$.error").value("REAUTH_OTP_LOCKOUT"));
+        org.assertj.core.api.Assertions.assertThat(admin.isInvalid()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(auditLogRepository.findAll().stream()
+                .filter(a -> a.getAction().equals("REAUTH_OTP_LOCKOUT") && a.getTargetId().equals("p-brute")).count())
+                .isEqualTo(1);
+        // 올바른 OTP 여도 파기된 세션으로는 삭제 불가
+        deleteWith(admin, "p-brute", validOtp()).andExpect(status().isUnauthorized());
+        org.assertj.core.api.Assertions.assertThat(projectRepository.existsByProjectKey("p-brute")).isTrue();
+    }
+
+    @Test
+    @DisplayName("재인증 성공 시 실패 카운터가 초기화된다 (4회 실패 + 성공 + 4회 실패는 잠기지 않음)")
+    void successfulReauthResetsCounter() throws Exception {
+        archivedLongAgo("p-ok");
+        archivedLongAgo("p-ok2");
+        var admin = fixtures.loginAs("admin");
+        for (int i = 0; i < 4; i++) {
+            deleteWith(admin, "p-ok", wrongOtp()).andExpect(status().isConflict());
+        }
+        deleteWith(admin, "p-ok", validOtp()).andExpect(status().isOk());
+        for (int i = 0; i < 4; i++) {
+            deleteWith(admin, "p-ok2", wrongOtp()).andExpect(status().isConflict());
+        }
+        org.assertj.core.api.Assertions.assertThat(admin.isInvalid()).isFalse();
+    }
+
     @BeforeEach
     void setUp() {
+        when(clock.instant()).thenAnswer(i -> java.time.Instant.now());
+        when(clock.getZone()).thenReturn(java.time.ZoneOffset.UTC);
         projectRepository.saveAndFlush(ProjectEntity.builder().projectKey("p-other").name("Other").build());
     }
 
