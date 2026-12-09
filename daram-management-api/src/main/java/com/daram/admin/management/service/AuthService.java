@@ -164,6 +164,7 @@ public class AuthService {
         }
 
         // 로그인 완전 성공!
+        recordOtpUse(user, request.getOtpCode());
         user.setFailedLoginAttempts(0);
         user.setLastLoginAt(Instant.now());
         userRepository.save(user);
@@ -184,6 +185,37 @@ public class AuthService {
                 "2FA Authentication succeeded. Session created with 15m timeout", clientIp, userAgent, null, null, null, 200, null, null);
 
         return response;
+    }
+
+    /** 재인증(영구 삭제 등)에서 같은 OTP 를 재사용할 수 없는 시간 창 */
+    private static final Duration OTP_REUSE_WINDOW = Duration.ofSeconds(90);
+
+    /**
+     * 민감 작업 재인증용 OTP 검증. 유효한 TOTP 이면서, 직전에 사용된 동일 코드가 90초 이내에 다시 쓰이지 않아야 한다.
+     * 성공 시 사용한 코드/시각을 기록해 재사용(replay)을 차단한다. 실패는 false (계정 잠금 카운트는 건드리지 않음).
+     */
+    @Transactional
+    public boolean verifyOtpForReauth(String username, String otpCode) {
+        if (username == null || otpCode == null) {
+            return false;
+        }
+        UserEntity user = userRepository.findByUsername(username).orElse(null);
+        if (user == null || user.getStatus() != UserStatus.ACTIVE
+                || !TotpUtil.verifyCode(user.getOtpSecret(), otpCode)) {
+            return false;
+        }
+        if (otpCode.equals(user.getLastOtpCode()) && user.getLastOtpAt() != null
+                && Duration.between(user.getLastOtpAt(), Instant.now()).compareTo(OTP_REUSE_WINDOW) < 0) {
+            return false;
+        }
+        recordOtpUse(user, otpCode);
+        userRepository.save(user);
+        return true;
+    }
+
+    private void recordOtpUse(UserEntity user, String otpCode) {
+        user.setLastOtpCode(otpCode);
+        user.setLastOtpAt(Instant.now());
     }
 
     /**

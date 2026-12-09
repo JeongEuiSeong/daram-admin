@@ -183,9 +183,10 @@ class ProjectAccessInterceptorTest {
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/v1/auth/users/{id}/unlock", op1Id).session(loginAs("operator1")))
                 .andExpect(status().isForbidden());
+        // 프로젝트 생성은 /api/v1/admin/projects(SUPER_ADMIN 전용)로 이동 — 기존 POST /api/v1/projects 는 제거됨(405)
         mvc.perform(post("/api/v1/projects").contentType("application/json").content("{}")
                         .session(loginAs("operator1")))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isMethodNotAllowed());
     }
 
     @Test

@@ -27,5 +27,7 @@ public interface BatchJobExecutionRepository extends JpaRepository<BatchJobExecu
     Optional<BatchJobExecutionEntity> findTopByProjectKeyAndEnvTypeAndJobKeyOrderByStartedAtDesc(
             String projectKey, EnvironmentType envType, String jobKey);
 
+    boolean existsByProjectKeyAndStatus(String projectKey, BatchExecutionStatus status);
+
     List<BatchJobExecutionEntity> findByStatusAndStartedAtBefore(BatchExecutionStatus status, Instant cutoff);
 }

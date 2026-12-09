@@ -14,5 +14,6 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMemberEnti
     List<ProjectMemberEntity> findByUserId(Long userId);
     List<ProjectMemberEntity> findByProjectKey(String projectKey);
     long countByProjectKeyAndProjectRole(String projectKey, ProjectRole role);
+    long countByProjectKey(String projectKey);
     void deleteByProjectKey(String projectKey);
 }

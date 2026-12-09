@@ -12,4 +12,6 @@ import java.util.Optional;
 public interface RuntimeInstanceRepository extends JpaRepository<RuntimeInstanceEntity, Long> {
     Optional<RuntimeInstanceEntity> findByInstanceId(String instanceId);
     List<RuntimeInstanceEntity> findByProjectKeyAndEnvType(String projectKey, EnvironmentType envType);
+
+    boolean existsByProjectKeyAndLastHeartbeatAtAfter(String projectKey, java.time.Instant since);
 }
