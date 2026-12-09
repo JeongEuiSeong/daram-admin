@@ -16,6 +16,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -36,7 +37,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final SessionControlManager sessionControlManager;
     private final AuditLogService auditLogService;
-    private final java.time.Clock clock;
+    private final Clock clock;
 
     /**
      * 1단계 로그인: ID & PW 검증

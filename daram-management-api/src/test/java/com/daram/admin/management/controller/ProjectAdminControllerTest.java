@@ -35,6 +35,7 @@ class ProjectAdminControllerTest {
 
     @Autowired private com.daram.admin.management.repository.AuditLogRepository auditLogRepository;
     @org.springframework.boot.test.mock.mockito.MockBean private java.time.Clock clock;
+    @org.springframework.boot.test.mock.mockito.SpyBean private com.daram.admin.management.service.AuthService authService;
 
     private String wrongOtp() {
         return String.format("%06d", (com.daram.admin.management.security.totp.TotpUtil.generateCurrentCode("JBSWY3DPEHPK3PXP") + 7) % 1_000_000);
@@ -73,6 +74,47 @@ class ProjectAdminControllerTest {
         // 올바른 OTP 여도 파기된 세션으로는 삭제 불가
         deleteWith(admin, "p-brute", validOtp()).andExpect(status().isUnauthorized());
         org.assertj.core.api.Assertions.assertThat(projectRepository.existsByProjectKey("p-brute")).isTrue();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    @DisplayName("병렬 20개 잘못된 OTP 삭제 요청: OTP 검증은 최대 5회, 잠금 감사 로그는 정확히 1건")
+    void parallelWrongOtpsVerifyAtMostFiveTimes() throws Exception {
+        // 다른 스레드(MockMvc 워커)에서 보이도록 커밋되는 데이터 사용 (클래스 @Transactional 해제)
+        archivedLongAgo("p-conc");
+        try {
+            var admin = fixtures.loginAs("admin");
+            String otp = wrongOtp();
+            int n = 20;
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(n);
+            var start = new java.util.concurrent.CountDownLatch(1);
+            java.util.List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return deleteWith(admin, "p-conc", otp).andReturn().getResponse().getStatus();
+                }));
+            }
+            start.countDown();
+            java.util.List<Integer> statuses = new java.util.ArrayList<>();
+            for (var f : results) {
+                statuses.add(f.get(30, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            pool.shutdown();
+
+            org.mockito.Mockito.verify(authService, org.mockito.Mockito.atMost(5))
+                    .verifyOtpForReauth(org.mockito.ArgumentMatchers.eq("admin"), org.mockito.ArgumentMatchers.anyString());
+            org.assertj.core.api.Assertions.assertThat(statuses).allMatch(s -> s == 409 || s == 423 || s == 401);
+            org.assertj.core.api.Assertions.assertThat(statuses.stream().filter(s -> s == 409).count()).isLessThanOrEqualTo(5);
+            org.assertj.core.api.Assertions.assertThat(auditLogRepository.findAll().stream()
+                    .filter(a -> a.getAction().equals("REAUTH_OTP_LOCKOUT") && a.getTargetId().equals("p-conc")).count())
+                    .isEqualTo(1);
+            org.assertj.core.api.Assertions.assertThat(projectRepository.existsByProjectKey("p-conc")).isTrue();
+        } finally {
+            projectRepository.findByProjectKey("p-conc").ifPresent(projectRepository::delete);
+            // setUp 의 p-other 도 이 테스트에서는 커밋되므로 정리
+            projectRepository.findByProjectKey("p-other").ifPresent(projectRepository::delete);
+        }
     }
 
     @Test
