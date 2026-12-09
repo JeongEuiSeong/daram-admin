@@ -6,11 +6,10 @@ import { RotateCcw, CheckCircle2, History, AlertCircle, ShieldAlert } from 'luci
 interface SnapshotsProps {
   projectKey: string;
   envType: EnvironmentType;
-  operator: string;
   canWrite?: boolean;
 }
 
-export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, operator, canWrite = true }) => {
+export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, canWrite = true }) => {
   const [snapshots, setSnapshots] = useState<SnapshotEntity[]>([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -33,7 +32,7 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, o
     }
     setMsg(null);
     try {
-      const snap = await rollbackSnapshot(projectKey, envType, targetVersion, operator);
+      const snap = await rollbackSnapshot(projectKey, envType, targetVersion);
       setMsg({
         type: 'success',
         text: `과거 v${targetVersion} 설정이 신규 스냅샷 v${snap.version}으로 롤백 배포되었습니다!`,

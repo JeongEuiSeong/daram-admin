@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { UserSummary, UserGroup } from '../types';
+import { AuthSessionUser, Project, ProjectRole, UserSummary } from '../types';
 import {
   fetchUsers,
-  fetchGroups,
   unlockUser,
   createUser,
-  updateUserGroup,
   deleteUser,
   resetUserPassword,
+  addProjectMember,
+  changeProjectMemberRole,
+  revokeProjectMember,
+  lookupUser,
 } from '../api/client';
 import {
   Users,
@@ -23,16 +25,29 @@ import {
   RefreshCw,
   X,
   Check,
+  UserCog,
+  Search,
 } from 'lucide-react';
 
 interface UserManagementProps {
-  currentUsername: string;
-  canWrite?: boolean;
+  currentUser: AuthSessionUser;
+  /** 현재 사용자가 볼 수 있는 ACTIVE 프로젝트 목록 */
+  projects: Project[];
 }
 
-export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsername, canWrite = true }) => {
+type RoleChoice = ProjectRole | '';
+
+const roleLabel = (r: ProjectRole) => (r === 'OPERATOR' ? '운영자' : '조회자');
+
+export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser, projects }) => {
+  const currentUsername = currentUser.username;
+  const isSuper = currentUser.role === 'SUPER_ADMIN';
+  // 위임 가능한 프로젝트: 최고관리자는 전체 ACTIVE, 운영자는 본인이 OPERATOR인 프로젝트
+  const manageableProjects = projects.filter(
+    (p) => p.status !== 'ARCHIVED' && (isSuper || currentUser.projectRoles?.[p.projectKey] === 'OPERATOR')
+  );
+  const canWrite = isSuper || manageableProjects.length > 0;
   const [users, setUsers] = useState<UserSummary[]>([]);
-  const [groups, setGroups] = useState<UserGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -41,8 +56,21 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newEmail, setNewEmail] = useState('');
-  const [newRole, setNewRole] = useState('OPERATOR');
-  const [newGroupId, setNewGroupId] = useState<number>(2);
+  const [newSuperAdmin, setNewSuperAdmin] = useState(false);
+  const [newMemberships, setNewMemberships] = useState<Record<string, RoleChoice>>({});
+
+  // 역할 편집 모달 (프로젝트별 추가/변경/회수)
+  const [roleTarget, setRoleTarget] = useState<UserSummary | null>(null);
+  const [roleDraft, setRoleDraft] = useState<Record<string, RoleChoice>>({});
+  const [roleSaving, setRoleSaving] = useState(false);
+
+  // 기존 사용자 추가 모달 (정확한 아이디 입력 -> lookup -> 역할 선택)
+  const [showExistingModal, setShowExistingModal] = useState(false);
+  const [exProject, setExProject] = useState('');
+  const [exUsername, setExUsername] = useState('');
+  const [exFound, setExFound] = useState<{ id: number; username: string } | null>(null);
+  const [exError, setExError] = useState<string | null>(null);
+  const [exRole, setExRole] = useState<ProjectRole>('VIEWER');
 
   // Reset password modal state
   const [showResetModal, setShowResetModal] = useState(false);
@@ -52,9 +80,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
   const loadData = async () => {
     setLoading(true);
     try {
-      const [u, g] = await Promise.all([fetchUsers(), fetchGroups()]);
-      setUsers(u);
-      setGroups(g);
+      setUsers(await fetchUsers());
     } catch (e: any) {
       setActionMsg({ type: 'error', text: '데이터 조회 실패: ' + e.message });
     } finally {
@@ -80,38 +106,106 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
     }
   };
 
-  const handleGroupChange = async (userId: number, targetUsername: string, groupId: number) => {
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!canWrite) return;
     setActionMsg(null);
+    const memberships = Object.entries(newMemberships)
+      .filter(([, r]) => r !== '')
+      .map(([projectKey, role]) => ({ projectKey, role: role as ProjectRole }));
+    if (!newSuperAdmin && memberships.length === 0) {
+      setActionMsg({ type: 'error', text: '프로젝트 역할을 1개 이상 선택하세요.' });
+      return;
+    }
     try {
-      await updateUserGroup(userId, groupId);
-      setActionMsg({ type: 'success', text: `'${targetUsername}'의 권한 그룹이 변경되었습니다. (기존 세션 즉각 만료됨)` });
+      await createUser({
+        username: newUsername,
+        password: newPassword,
+        email: newEmail,
+        memberships: newSuperAdmin ? [] : memberships,
+        superAdmin: newSuperAdmin,
+      });
+      setShowAddModal(false);
+      setNewUsername('');
+      setNewPassword('');
+      setNewEmail('');
+      setNewSuperAdmin(false);
+      setNewMemberships({});
+      setActionMsg({ type: 'success', text: `신규 사용자 '${newUsername}'이 등록되었습니다.` });
       loadData();
     } catch (e: any) {
       setActionMsg({ type: 'error', text: e.message });
     }
   };
 
-  const handleCreateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canWrite) return;
+  const openRoleEditor = (u: UserSummary) => {
+    const draft: Record<string, RoleChoice> = {};
+    manageableProjects.forEach((p) => {
+      draft[p.projectKey] = u.projectRoles?.[p.projectKey] ?? '';
+    });
+    setRoleDraft(draft);
+    setRoleTarget(u);
+  };
+
+  const handleSaveRoles = async () => {
+    if (!roleTarget || roleSaving) return;
+    setRoleSaving(true);
     setActionMsg(null);
+    const failures: string[] = [];
+    let changed = 0;
+    for (const p of manageableProjects) {
+      const before = (roleTarget.projectRoles?.[p.projectKey] ?? '') as RoleChoice;
+      const after = (roleDraft[p.projectKey] ?? '') as RoleChoice;
+      if (before === after) continue;
+      try {
+        if (before === '' && after !== '') await addProjectMember(p.projectKey, roleTarget.username, after);
+        else if (before !== '' && after === '') await revokeProjectMember(p.projectKey, roleTarget.id);
+        else if (after !== '') await changeProjectMemberRole(p.projectKey, roleTarget.id, after);
+        changed++;
+      } catch (e: any) {
+        failures.push(`${p.projectKey}: ${e.message}`);
+      }
+    }
+    setRoleSaving(false);
+    setRoleTarget(null);
+    setActionMsg(
+      failures.length > 0
+        ? { type: 'error', text: `일부 변경 실패 (${changed}건 성공) — ${failures.join(' / ')}` }
+        : { type: 'success', text: `'${roleTarget.username}'의 프로젝트 역할이 변경되었습니다. (${changed}건)` }
+    );
+    loadData();
+  };
+
+  const openExistingModal = () => {
+    setExProject(manageableProjects[0]?.projectKey ?? '');
+    setExUsername('');
+    setExFound(null);
+    setExError(null);
+    setExRole('VIEWER');
+    setShowExistingModal(true);
+  };
+
+  const handleLookup = async () => {
+    if (!exProject || !exUsername.trim()) return;
+    setExError(null);
+    setExFound(null);
     try {
-      await createUser({
-        username: newUsername,
-        password: newPassword,
-        email: newEmail,
-        role: newRole,
-        groupId: Number(newGroupId),
-      });
-      setShowAddModal(false);
-      setNewUsername('');
-      setNewPassword('');
-      setNewEmail('');
-      setActionMsg({ type: 'success', text: `신규 사용자 '${newUsername}'이 등록되었습니다.` });
+      setExFound(await lookupUser(exProject, exUsername.trim()));
+    } catch (e: any) {
+      setExError('사용자를 찾을 수 없습니다.');
+    }
+  };
+
+  const handleAddExisting = async () => {
+    if (!exFound || !exProject) return;
+    setExError(null);
+    try {
+      await addProjectMember(exProject, exFound.username, exRole);
+      setShowExistingModal(false);
+      setActionMsg({ type: 'success', text: `'${exFound.username}'을(를) ${exProject} 프로젝트의 ${roleLabel(exRole)}로 추가했습니다.` });
       loadData();
     } catch (e: any) {
-      setActionMsg({ type: 'error', text: e.message });
+      setExError(e.message);
     }
   };
 
@@ -165,10 +259,10 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Users size={20} className="text-indigo-600" />
-            사용자 및 권한 그룹 관리 (User & RBAC)
+            사용자 및 프로젝트 역할 관리 (User & RBAC)
           </h2>
           <p className="text-sm text-slate-500">
-            금융권 보안 규정 준수: 5회 오류 잠금 해제, 휴면 복구, 그룹별 접근 권한 매핑, 신규 사용자 생성 및 비밀번호 재설정
+            프로젝트별 역할(운영자/조회자) 위임, 신규 사용자 생성, 기존 사용자 프로젝트 추가{isSuper ? ', 잠금 해제·휴면 복구·비밀번호 재설정' : ''}
           </p>
         </div>
 
@@ -176,16 +270,26 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
           {!canWrite ? (
             <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
               <ShieldAlert size={14} className="text-amber-600" />
-              읽기 전용 모드 (관리자 수정 권한 없음)
+              읽기 전용 모드 (조회 권한만 있습니다)
             </span>
           ) : (
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
-            >
-              <UserPlus size={15} />
-              새 관리자 계정 등록
-            </button>
+            <>
+              <button
+                onClick={openExistingModal}
+                disabled={manageableProjects.length === 0}
+                className="px-4 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+              >
+                <Search size={15} />
+                기존 사용자 추가
+              </button>
+              <button
+                onClick={() => setShowAddModal(true)}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
+              >
+                <UserPlus size={15} />
+                새 관리자 계정 등록
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -225,8 +329,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
             <tr>
               <th className="px-6 py-3.5">사용자 ID</th>
               <th className="px-6 py-3.5">이메일</th>
-              <th className="px-6 py-3.5">역할 (Role)</th>
-              <th className="px-6 py-3.5">소속 그룹 (RBAC)</th>
+              <th className="px-6 py-3.5">프로젝트 역할</th>
               <th className="px-6 py-3.5">상태 (Status)</th>
               <th className="px-6 py-3.5">로그인 실패</th>
               <th className="px-6 py-3.5">마지막 로그인</th>
@@ -246,25 +349,27 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
                 </td>
                 <td className="px-6 py-4 font-mono text-slate-600">{u.email}</td>
                 <td className="px-6 py-4">
-                  <span className="font-mono font-bold text-[11px] text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">
-                    {u.role}
-                  </span>
-                </td>
-                <td className="px-6 py-4">
-                  {canWrite ? (
-                    <select
-                      value={u.groupId || 2}
-                      onChange={(e) => handleGroupChange(u.id, u.username, Number(e.target.value))}
-                      className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-                    >
-                      {groups.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.groupName}
-                        </option>
-                      ))}
-                    </select>
+                  {u.role === 'SUPER_ADMIN' ? (
+                    <span className="font-mono font-bold text-[11px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded">
+                      SUPER_ADMIN
+                    </span>
+                  ) : Object.keys(u.projectRoles ?? {}).length === 0 ? (
+                    <span className="text-slate-400">-</span>
                   ) : (
-                    <span className="font-medium text-slate-700">{u.groupName || '미지정'}</span>
+                    <div className="flex flex-wrap gap-1">
+                      {Object.entries(u.projectRoles).map(([key, role]) => (
+                        <span
+                          key={key}
+                          className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded border ${
+                            role === 'OPERATOR'
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {key} · {roleLabel(role)}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </td>
                 <td className="px-6 py-4">
@@ -282,17 +387,31 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
                   </span>
                 </td>
                 <td className="px-6 py-4 font-mono font-bold">
-                  <span className={u.failedLoginAttempts >= 5 ? 'text-rose-600' : 'text-slate-600'}>
-                    {u.failedLoginAttempts} / 5회
-                  </span>
+                  {u.failedLoginAttempts == null ? (
+                    <span className="text-slate-400">-</span>
+                  ) : (
+                    <span className={u.failedLoginAttempts >= 5 ? 'text-rose-600' : 'text-slate-600'}>
+                      {u.failedLoginAttempts} / 5회
+                    </span>
+                  )}
                 </td>
                 <td className="px-6 py-4 font-mono text-[11px] text-slate-500">
-                  {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('ko-KR') : '접속 기록 없음'}
+                  {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('ko-KR') : isSuper ? '접속 기록 없음' : '-'}
                 </td>
                 {canWrite && (
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
-                      {u.status === 'LOCKED' && (
+                      {u.role !== 'SUPER_ADMIN' && u.username !== currentUsername && (
+                        <button
+                          onClick={() => openRoleEditor(u)}
+                          className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg font-bold text-xs flex items-center gap-1"
+                          title="프로젝트 역할 편집"
+                        >
+                          <UserCog size={12} />
+                          역할 편집
+                        </button>
+                      )}
+                      {isSuper && u.status === 'LOCKED' && (
                         <button
                           onClick={() => handleUnlock(u.id, u.username, false)}
                           className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 shadow-sm"
@@ -302,7 +421,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
                           잠금해제
                         </button>
                       )}
-                      {u.status === 'DORMANT' && (
+                      {isSuper && u.status === 'DORMANT' && (
                         <button
                           onClick={() => handleUnlock(u.id, u.username, true)}
                           className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 shadow-sm"
@@ -312,6 +431,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
                           휴면복구
                         </button>
                       )}
+                      {isSuper && (
                       <button
                         onClick={() => handleOpenResetPassword(u)}
                         className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg transition-colors"
@@ -319,7 +439,8 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
                       >
                         <KeyRound size={14} />
                       </button>
-                      {u.username !== currentUsername && (
+                      )}
+                      {isSuper && u.username !== currentUsername && (
                         <button
                           onClick={() => handleDeleteUser(u.id, u.username)}
                           className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
@@ -391,34 +512,43 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              {isSuper && (
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={newSuperAdmin}
+                    onChange={(e) => setNewSuperAdmin(e.target.checked)}
+                  />
+                  최고관리자 계정으로 생성 (프로젝트 역할 없이 전체 권한)
+                </label>
+              )}
+
+              {!newSuperAdmin && (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">역할 (Role)</label>
-                  <select
-                    value={newRole}
-                    onChange={(e) => setNewRole(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value="OPERATOR">OPERATOR (운영자)</option>
-                    <option value="VIEWER">VIEWER (조회전용)</option>
-                    <option value="SUPER_ADMIN">SUPER_ADMIN (최고관리자)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">소속 그룹 (RBAC)</label>
-                  <select
-                    value={newGroupId}
-                    onChange={(e) => setNewGroupId(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  >
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.groupName}
-                      </option>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">프로젝트별 역할 * (1개 이상)</label>
+                  <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-40 overflow-y-auto">
+                    {manageableProjects.map((p) => (
+                      <div key={p.projectKey} className="flex items-center justify-between px-3 py-2 text-xs">
+                        <span className="font-mono text-slate-700">{p.projectKey}</span>
+                        <select
+                          value={newMemberships[p.projectKey] ?? ''}
+                          onChange={(e) =>
+                            setNewMemberships((prev) => ({ ...prev, [p.projectKey]: e.target.value as RoleChoice }))
+                          }
+                          className="border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 font-medium"
+                        >
+                          <option value="">없음</option>
+                          <option value="OPERATOR">운영자 (OPERATOR)</option>
+                          <option value="VIEWER">조회자 (VIEWER)</option>
+                        </select>
+                      </div>
                     ))}
-                  </select>
+                    {manageableProjects.length === 0 && (
+                      <div className="px-3 py-3 text-xs text-slate-400">위임 가능한 프로젝트가 없습니다.</div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="flex gap-2 pt-3 border-t border-slate-100">
                 <button
@@ -436,6 +566,140 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUsern
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Role Edit Modal */}
+      {roleTarget && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
+              <UserCog size={18} className="text-indigo-600" />
+              프로젝트 역할 편집
+            </h3>
+            <p className="text-xs text-slate-500 mb-4">
+              <b>'{roleTarget.username}'</b>의 프로젝트별 역할을 지정합니다. '없음'을 선택하면 접근 권한이 회수됩니다.
+            </p>
+            <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-64 overflow-y-auto">
+              {manageableProjects.map((p) => (
+                <div key={p.projectKey} className="flex items-center justify-between px-3 py-2 text-xs">
+                  <span className="font-mono text-slate-700">{p.projectKey}</span>
+                  <select
+                    value={roleDraft[p.projectKey] ?? ''}
+                    onChange={(e) => setRoleDraft((prev) => ({ ...prev, [p.projectKey]: e.target.value as RoleChoice }))}
+                    className="border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 font-medium"
+                  >
+                    <option value="">없음 (회수)</option>
+                    <option value="OPERATOR">운영자 (OPERATOR)</option>
+                    <option value="VIEWER">조회자 (VIEWER)</option>
+                  </select>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2 pt-4 mt-4 border-t border-slate-100">
+              <button
+                onClick={() => setRoleTarget(null)}
+                className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
+              >
+                취소
+              </button>
+              <button
+                onClick={handleSaveRoles}
+                disabled={roleSaving}
+                className="w-2/3 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
+              >
+                {roleSaving ? '저장 중...' : '변경 사항 저장'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Existing User Modal */}
+      {showExistingModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
+              <Search size={18} className="text-indigo-600" />
+              기존 사용자 프로젝트 추가
+            </h3>
+            <p className="text-xs text-slate-500 mb-4">
+              추가할 사용자의 아이디를 정확히 입력하세요. (목록 검색은 제공하지 않습니다)
+            </p>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">프로젝트</label>
+                <select
+                  value={exProject}
+                  onChange={(e) => setExProject(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 font-mono"
+                >
+                  {manageableProjects.map((p) => (
+                    <option key={p.projectKey} value={p.projectKey}>
+                      {p.projectKey}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">아이디 (정확히 입력)</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={exUsername}
+                    onChange={(e) => {
+                      setExUsername(e.target.value);
+                      setExFound(null);
+                      setExError(null);
+                    }}
+                    className="flex-1 px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleLookup}
+                    disabled={!exUsername.trim()}
+                    className="px-3 py-2 bg-slate-800 hover:bg-slate-900 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
+                  >
+                    확인
+                  </button>
+                </div>
+                {exFound && (
+                  <p className="text-[11px] text-emerald-700 mt-1 flex items-center gap-1">
+                    <Check size={12} /> '{exFound.username}' 사용자를 확인했습니다.
+                  </p>
+                )}
+                {exError && <p className="text-[11px] text-rose-600 mt-1">{exError}</p>}
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">역할</label>
+                <select
+                  value={exRole}
+                  onChange={(e) => setExRole(e.target.value as ProjectRole)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 font-bold"
+                >
+                  <option value="OPERATOR">운영자 (OPERATOR)</option>
+                  <option value="VIEWER">조회자 (VIEWER)</option>
+                </select>
+              </div>
+              <div className="flex gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowExistingModal(false)}
+                  className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddExisting}
+                  disabled={!exFound}
+                  className="w-2/3 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
+                >
+                  프로젝트에 추가
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

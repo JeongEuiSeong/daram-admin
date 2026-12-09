@@ -17,14 +17,12 @@ interface SystemPoliciesProps {
   projectKey: string;
   envType: EnvironmentType;
   canWrite: boolean;
-  operator: string;
 }
 
 export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
   projectKey,
   envType,
   canWrite,
-  operator,
 }) => {
   const [snapshot, setSnapshot] = useState<ConfigurationSnapshot | null>(null);
   const [policies, setPolicies] = useState<SystemPolicy[]>([]);
@@ -81,7 +79,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
         ...currentSnap,
         systemPolicies: updatedPolicies,
       };
-      await saveDraft(projectKey, envType, newSnap, operator);
+      await saveDraft(projectKey, envType, newSnap);
       setSnapshot(newSnap);
       setPolicies(updatedPolicies);
       setActionMsg({ type: 'success', text: successMessage });

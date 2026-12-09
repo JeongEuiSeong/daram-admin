@@ -20,11 +20,11 @@ type Baseline =
 interface DraftPublishProps {
   projectKey: string;
   envType: EnvironmentType;
-  operator: string;
+  currentUsername: string;
   canWrite?: boolean;
 }
 
-export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envType, operator, canWrite = true }) => {
+export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envType, currentUsername, canWrite = true }) => {
   const [draft, setDraft] = useState<DraftEntity | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -51,6 +51,9 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
     loadDraft();
   }, [projectKey, envType]);
 
+  // 요청자(작성자) 본인은 승인/반려할 수 없다 (4-eyes 원칙)
+  const isRequester = !!draft && draft.createdBy === currentUsername;
+
   const handleValidate = async () => {
     setActionMsg(null);
     try {
@@ -69,7 +72,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
   const handleRequestApproval = async () => {
     setActionMsg(null);
     try {
-      await requestApproval(projectKey, envType, operator);
+      await requestApproval(projectKey, envType);
       setActionMsg({ type: 'success', text: 'PROD 배포 승인 요청이 제출되었습니다.' });
       loadDraft();
     } catch (e: any) {
@@ -80,7 +83,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
   const handleApprove = async () => {
     setActionMsg(null);
     try {
-      await approveDraft(projectKey, envType, operator);
+      await approveDraft(projectKey, envType);
       setActionMsg({ type: 'success', text: '승인이 완료되었습니다. 이제 Publish 할 수 있습니다.' });
       loadDraft();
     } catch (e: any) {
@@ -93,7 +96,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
     if (!reason) return;
     setActionMsg(null);
     try {
-      await rejectDraft(projectKey, envType, reason, operator);
+      await rejectDraft(projectKey, envType, reason);
       setActionMsg({ type: 'error', text: `배포가 반려되었습니다. (사유: ${reason})` });
       setRejecting(false);
       setRejectReason('');
@@ -110,7 +113,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
   const handlePublish = async () => {
     setActionMsg(null);
     try {
-      const snap = await publishSnapshot(projectKey, envType, operator);
+      const snap = await publishSnapshot(projectKey, envType);
       setActionMsg({
         type: 'success',
         text: `불변 스냅샷 v${snap.version} (ID: ${snap.snapshotId}) 배포 및 Outbox 이벤트 발행이 완료되었습니다!`,
@@ -153,7 +156,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
         {!canWrite && (
           <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
             <ShieldAlert size={14} className="text-amber-600" />
-            읽기 전용 모드 (배포/승인 권한 없음)
+            읽기 전용 모드 (조회 권한만 있습니다)
           </span>
         )}
       </div>
@@ -210,14 +213,17 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
                   <>
                     <button
                       onClick={handleApprove}
-                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+                      disabled={isRequester}
+                      title={isRequester ? '요청자 본인은 승인할 수 없습니다' : undefined}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
                     >
                       <Check size={14} />
                       승인 (Approve)
                     </button>
                     <button
                       onClick={() => setRejecting(true)}
-                      disabled={rejecting}
+                      disabled={rejecting || isRequester}
+                      title={isRequester ? '요청자 본인은 반려할 수 없습니다' : undefined}
                       className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
                     >
                       <X size={14} />
@@ -241,6 +247,12 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
               </div>
             )}
           </div>
+
+          {canWrite && isRequester && draft.status === 'PENDING_APPROVAL' && envType === 'PROD' && (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              요청자 본인은 승인할 수 없습니다. 같은 프로젝트의 다른 운영자 또는 최고관리자가 승인/반려해야 합니다.
+            </p>
+          )}
 
           {rejecting && (
             <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg space-y-2">

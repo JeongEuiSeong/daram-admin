@@ -17,7 +17,9 @@ import { TestConsolePage } from './pages/TestConsolePage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { UserManagementPage } from './pages/UserManagementPage';
 import { BatchManagementPage } from './pages/BatchManagementPage';
-import { ShieldAlert } from 'lucide-react';
+import { ProjectManagementPage } from './pages/ProjectManagementPage';
+import { useProjectRole } from './hooks/useProjectRole';
+import { ShieldAlert, FolderX } from 'lucide-react';
 
 const MENU_CODE_MAP: Record<NavTab, string> = {
   'dashboard': 'DASHBOARD',
@@ -32,16 +34,16 @@ const MENU_CODE_MAP: Record<NavTab, string> = {
   'test-console': 'TEST_CONSOLE',
   'audit-logs': 'AUDIT_LOGS',
   'user-management': 'USER_MANAGEMENT',
+  'project-management': 'PROJECT_MANAGEMENT',
 };
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<AuthSessionUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
 
-  const [projects, setProjects] = useState<Project[]>([
-    { id: 1, projectKey: 'sample-service', name: 'Sample Billing & Charging Service', createdAt: '' }
-  ]);
-  const [selectedProject, setSelectedProject] = useState<string>('sample-service');
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [selectedProject, setSelectedProject] = useState<string>('');
   const [selectedEnv, setSelectedEnv] = useState<EnvironmentType>('DEV');
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
 
@@ -56,25 +58,45 @@ export const App: React.FC = () => {
       .finally(() => setCheckingAuth(false));
   }, []);
 
-  // 프로젝트 목록 로드
+  // 프로젝트 목록 로드 (보관된 프로젝트는 선택 대상에서 제외, 선택값이 사라지면 첫 항목으로)
+  const loadProjects = () =>
+    fetchProjects()
+      .then((data) => {
+        const active = (data || []).filter((p) => p.status !== 'ARCHIVED');
+        setProjects(active);
+        setSelectedProject((prev) =>
+          active.some((p) => p.projectKey === prev) ? prev : active[0]?.projectKey ?? ''
+        );
+      })
+      .catch(() => {})
+      .finally(() => setProjectsLoaded(true));
+
   useEffect(() => {
     if (currentUser) {
-      fetchProjects()
-        .then((data) => {
-          if (data && data.length > 0) {
-            setProjects(data);
-            if (!selectedProject) setSelectedProject(data[0].projectKey);
-          }
-        })
-        .catch(() => {});
+      loadProjects();
+    } else {
+      setProjects([]);
+      setProjectsLoaded(false);
+      setSelectedProject('');
     }
-  }, [currentUser]);
+  }, [currentUser?.userId]);
 
-  // 화면 전환 시 금융권 화면 접근 감사로그(Page Access Log) 자동 전송
+  // 화면 전환 시 금융권 화면 접근 감사로그(Page Access Log) 자동 전송 + 세션(프로젝트 역할/메뉴) 재조회
   const handleSelectTab = (tab: NavTab) => {
     setCurrentTab(tab);
     logPageAccess(MENU_CODE_MAP[tab] || 'UNKNOWN', `/${tab}`);
+    fetchSession().then((user) => {
+      if (user) {
+        setCurrentUser(user);
+        loadProjects();
+      } else {
+        // 세션 만료/비활성화(401) -> 로그인 화면
+        setCurrentUser(null);
+      }
+    });
   };
+
+  const { role: projectRole, canWrite: projectCanWrite } = useProjectRole(currentUser, selectedProject);
 
   const handleLogout = async () => {
     await logout();
@@ -111,8 +133,7 @@ export const App: React.FC = () => {
           </div>
           <h3 className="text-lg font-bold text-slate-900">접근 권한이 없습니다 (403 Forbidden)</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm">
-            소속 권한 그룹(<span className="font-bold text-indigo-600">{currentUser.groupName}</span>)에
-            이 화면에 대한 인가가 부여되지 않았습니다. 최고 관리자에게 권한을 요청하세요.
+            현재 계정에는 이 화면에 대한 인가가 부여되지 않았습니다. 프로젝트 운영자 또는 최고 관리자에게 권한을 요청하세요.
           </p>
           <button
             onClick={() => handleSelectTab('dashboard')}
@@ -125,7 +146,29 @@ export const App: React.FC = () => {
     }
 
     const isSuperAdmin = currentUser.role === 'SUPER_ADMIN';
+
+    // 프로젝트 선택이 필요 없는 화면 (프로젝트 0개여도 접근 가능)
+    const projectAgnostic = currentTab === 'project-management' || currentTab === 'user-management' || currentTab === 'audit-logs';
+    if (projectsLoaded && projects.length === 0 && !projectAgnostic) {
+      return (
+        <div className="h-96 flex flex-col items-center justify-center text-center p-6 bg-white rounded-2xl border border-slate-200 shadow-sm">
+          <div className="w-16 h-16 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center mb-3">
+            <FolderX size={36} />
+          </div>
+          <h3 className="text-lg font-bold text-slate-900">배정된 프로젝트가 없습니다</h3>
+          <p className="text-xs text-slate-500 mt-1 max-w-sm">
+            프로젝트 운영자 또는 최고 관리자에게 프로젝트 접근 권한을 요청하세요.
+          </p>
+        </div>
+      );
+    }
+    if (!projectsLoaded && !projectAgnostic) {
+      return <div className="p-6 text-xs text-slate-400">프로젝트 목록을 불러오는 중...</div>;
+    }
+
+    // 쓰기 권한 = 선택 프로젝트에서의 역할(OPERATOR/SUPER_ADMIN) 이면서 메뉴 쓰기 권한 보유
     const canWriteMenu = (menuCode: string): boolean => {
+      if (!projectCanWrite) return false;
       if (isSuperAdmin) return true;
       const menu = currentUser.allowedMenus?.find((m) => m.menuCode === menuCode);
       return menu ? Boolean(menu.canWrite) : false;
@@ -140,7 +183,6 @@ export const App: React.FC = () => {
             projectKey={selectedProject}
             envType={selectedEnv}
             canWrite={canWriteMenu('SYSTEM_API')}
-            operator={currentUser.username}
           />
         );
       case 'draft-publish':
@@ -148,7 +190,7 @@ export const App: React.FC = () => {
           <DraftPublishPage
             projectKey={selectedProject}
             envType={selectedEnv}
-            operator={currentUser.username}
+            currentUsername={currentUser.username}
             canWrite={canWriteMenu('DRAFT_PUBLISH')}
           />
         );
@@ -157,7 +199,6 @@ export const App: React.FC = () => {
           <SnapshotsPage
             projectKey={selectedProject}
             envType={selectedEnv}
-            operator={currentUser.username}
             canWrite={canWriteMenu('SNAPSHOTS')}
           />
         );
@@ -167,7 +208,6 @@ export const App: React.FC = () => {
             projectKey={selectedProject}
             envType={selectedEnv}
             canWrite={canWriteMenu('FEATURE_FLAGS')}
-            operator={currentUser.username}
           />
         );
       case 'system-policies':
@@ -176,7 +216,6 @@ export const App: React.FC = () => {
             projectKey={selectedProject}
             envType={selectedEnv}
             canWrite={canWriteMenu('SYSTEM_POLICIES')}
-            operator={currentUser.username}
           />
         );
       case 'secrets':
@@ -185,7 +224,6 @@ export const App: React.FC = () => {
             projectKey={selectedProject}
             envType={selectedEnv}
             canWrite={canWriteMenu('SECRETS')}
-            operator={currentUser.username}
           />
         );
       case 'batches':
@@ -204,11 +242,10 @@ export const App: React.FC = () => {
         return <AuditLogsPage />;
       case 'user-management':
         return (
-          <UserManagementPage
-            currentUsername={currentUser.username}
-            canWrite={currentUser.role === 'SUPER_ADMIN' || canWriteMenu('USER_MANAGEMENT')}
-          />
+          <UserManagementPage currentUser={currentUser} projects={projects} />
         );
+      case 'project-management':
+        return <ProjectManagementPage onChanged={loadProjects} onSessionLost={() => setCurrentUser(null)} />;
       default:
         return <DashboardPage projectKey={selectedProject} envType={selectedEnv} />;
     }
@@ -230,6 +267,7 @@ export const App: React.FC = () => {
           onSelectProject={setSelectedProject}
           selectedEnv={selectedEnv}
           onSelectEnv={setSelectedEnv}
+          role={projectRole}
         />
 
         <main className="flex-1 overflow-y-auto p-6 md:p-8">

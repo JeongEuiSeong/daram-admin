@@ -1,5 +1,6 @@
 import React from 'react';
 import { EnvironmentType, Project } from '../types';
+import { EffectiveProjectRole } from '../hooks/useProjectRole';
 import { Globe } from 'lucide-react';
 
 interface HeaderProps {
@@ -8,6 +9,7 @@ interface HeaderProps {
   onSelectProject: (proj: string) => void;
   selectedEnv: EnvironmentType;
   onSelectEnv: (env: EnvironmentType) => void;
+  role: EffectiveProjectRole;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -16,6 +18,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectProject,
   selectedEnv,
   onSelectEnv,
+  role,
 }) => {
   return (
     <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between shrink-0 shadow-sm">
@@ -35,6 +38,21 @@ export const Header: React.FC<HeaderProps> = ({
             </option>
           ))}
         </select>
+
+        {role && (
+          <span
+            title="선택한 프로젝트에서의 내 역할"
+            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+              role === 'SUPER_ADMIN'
+                ? 'bg-purple-50 text-purple-700 border-purple-200'
+                : role === 'OPERATOR'
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                : 'bg-slate-100 text-slate-600 border-slate-200'
+            }`}
+          >
+            {role === 'SUPER_ADMIN' ? '최고관리자' : role === 'OPERATOR' ? '운영자' : '조회자'}
+          </span>
+        )}
 
         <div className="h-5 w-px bg-slate-300 mx-2" />
 
