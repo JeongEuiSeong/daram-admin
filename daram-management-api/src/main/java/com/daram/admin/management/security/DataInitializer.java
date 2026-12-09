@@ -6,8 +6,11 @@ import com.daram.admin.common.enums.PolicyDataType;
 import com.daram.admin.common.enums.RoleType;
 import com.daram.admin.common.model.*;
 import com.daram.admin.management.domain.ProjectEntity;
+import com.daram.admin.management.domain.ProjectMemberEntity;
+import com.daram.admin.management.domain.ProjectRole;
 import com.daram.admin.management.domain.UserEntity;
 import com.daram.admin.management.domain.UserStatus;
+import com.daram.admin.management.repository.ProjectMemberRepository;
 import com.daram.admin.management.repository.ProjectRepository;
 import com.daram.admin.management.repository.UserRepository;
 import com.daram.admin.management.secret.DbEnvelopeSecretProvider;
@@ -31,6 +34,7 @@ public class DataInitializer implements CommandLineRunner {
 
     private final ProjectRepository projectRepository;
     private final UserRepository userRepository;
+    private final ProjectMemberRepository projectMemberRepository;
     private final DbEnvelopeSecretProvider secretProvider;
     private final DraftService draftService;
     private final PublishService publishService;
@@ -57,6 +61,19 @@ public class DataInitializer implements CommandLineRunner {
                 .description("전기차 충전 및 과금 결제 연동 서비스")
                 .build();
         projectRepository.save(project);
+
+        // 2-1. 프로젝트 멤버십 시드 (V6 이관 규칙과 동일: VIEWER→VIEWER, 그 외→OPERATOR, SUPER_ADMIN 제외)
+        for (UserEntity user : userRepository.findAll()) {
+            if (user.getRole() == RoleType.SUPER_ADMIN) {
+                continue;
+            }
+            projectMemberRepository.save(ProjectMemberEntity.builder()
+                    .projectKey(project.getProjectKey())
+                    .userId(user.getId())
+                    .projectRole(user.getRole() == RoleType.VIEWER ? ProjectRole.VIEWER : ProjectRole.OPERATOR)
+                    .grantedBy("seed")
+                    .build());
+        }
 
         // 3. Secret 등록 (DB 암호화)
         String apiKeyRef = secretProvider.storeSecret("sample-service", EnvironmentType.DEV, "PAYMENT_API_KEY", "test-live-key-99887766");

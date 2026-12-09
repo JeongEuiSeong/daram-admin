@@ -67,6 +67,13 @@ public class UserEntity {
     @Column(name = "allowed_projects", length = 256)
     private String allowedProjects;
 
+    /** 마지막으로 사용된 OTP 코드 (재사용 방지) */
+    @Column(name = "last_otp_code", length = 8)
+    private String lastOtpCode;
+
+    @Column(name = "last_otp_at")
+    private Instant lastOtpAt;
+
     @Column(name = "created_at", nullable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
