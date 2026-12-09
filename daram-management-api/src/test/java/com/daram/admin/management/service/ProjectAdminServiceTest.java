@@ -107,6 +107,15 @@ class ProjectAdminServiceTest {
     }
 
     @Test
+    @DisplayName("SUPER_ADMIN 은 초기 OPERATOR 로 지정할 수 없다")
+    void rejectsSuperAdminAsInitialOperator() {
+        Long adminId = userRepository.findByUsername("admin").orElseThrow().getId();
+        assertThatThrownBy(() -> service.create(new CreateProjectRequest("p-sa", "SA", null, adminId), "admin"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(projectRepository.existsByProjectKey("p-sa")).isFalse();
+    }
+
+    @Test
     @DisplayName("초기 OPERATOR 지정 생성 + CREATE_PROJECT 감사 로그")
     void createWithInitialOperator() {
         Long op1 = userRepository.findByUsername("operator1").orElseThrow().getId();

@@ -95,12 +95,15 @@ class ProjectAdminControllerTest {
                     return deleteWith(admin, "p-conc", otp).andReturn().getResponse().getStatus();
                 }));
             }
-            start.countDown();
             java.util.List<Integer> statuses = new java.util.ArrayList<>();
-            for (var f : results) {
-                statuses.add(f.get(30, java.util.concurrent.TimeUnit.SECONDS));
+            try {
+                start.countDown();
+                for (var f : results) {
+                    statuses.add(f.get(30, java.util.concurrent.TimeUnit.SECONDS));
+                }
+            } finally {
+                pool.shutdownNow();
             }
-            pool.shutdown();
 
             org.mockito.Mockito.verify(authService, org.mockito.Mockito.atMost(5))
                     .verifyOtpForReauth(org.mockito.ArgumentMatchers.eq("admin"), org.mockito.ArgumentMatchers.anyString());

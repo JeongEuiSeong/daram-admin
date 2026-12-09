@@ -109,8 +109,12 @@ public class ProjectAdminService {
         if (projectRepository.existsByProjectKey(key)) {
             throw new IllegalArgumentException("이미 존재하는 projectKey 입니다: " + key);
         }
-        if (request.initialOperatorUserId() != null && !userRepository.existsById(request.initialOperatorUserId())) {
-            throw new IllegalArgumentException("초기 OPERATOR 사용자를 찾을 수 없습니다.");
+        if (request.initialOperatorUserId() != null) {
+            var operator = userRepository.findById(request.initialOperatorUserId())
+                    .orElseThrow(() -> new IllegalArgumentException("초기 OPERATOR 사용자를 찾을 수 없습니다."));
+            if (operator.getRole() == com.daram.admin.common.enums.RoleType.SUPER_ADMIN) {
+                throw new IllegalArgumentException("SUPER_ADMIN 계정은 프로젝트 멤버로 지정할 수 없습니다.");
+            }
         }
 
         ProjectEntity saved = projectRepository.save(ProjectEntity.builder()

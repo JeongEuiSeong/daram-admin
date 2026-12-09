@@ -169,16 +169,34 @@ public class ProjectAdminController {
 
     /** SUPER_ADMIN 재확인 + 예외 매핑: IllegalArgumentException → 400, IllegalStateException → 409. */
     private ResponseEntity<?> guarded(HttpServletRequest http, Supplier<ResponseEntity<?>> action) {
-        if (SessionUsers.current(http).getRole() != RoleType.SUPER_ADMIN) {
-            return error(HttpStatus.FORBIDDEN, "FORBIDDEN", "최고관리자 전용 API 입니다.");
+        try {
+            if (SessionUsers.current(http).getRole() != RoleType.SUPER_ADMIN) {
+                return error(HttpStatus.FORBIDDEN, "FORBIDDEN", "최고관리자 전용 API 입니다.");
+            }
+        } catch (IllegalStateException | NullPointerException e) {
+            return unauthorized(); // 세션 없음/동시 요청으로 파기됨
         }
         try {
             return action.get();
         } catch (IllegalArgumentException e) {
             return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", e.getMessage());
         } catch (IllegalStateException e) {
-            return error(HttpStatus.CONFLICT, "CONFLICT", e.getMessage());
+            // 실행 중 세션이 파기된 경우(동시 요청)는 409 가 아니라 401
+            return sessionGone(http) ? unauthorized() : error(HttpStatus.CONFLICT, "CONFLICT", e.getMessage());
         }
+    }
+
+    private static boolean sessionGone(HttpServletRequest http) {
+        try {
+            SessionUsers.current(http);
+            return false;
+        } catch (IllegalStateException | NullPointerException e) {
+            return true;
+        }
+    }
+
+    private static ResponseEntity<?> unauthorized() {
+        return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "로그인이 필요하거나 세션(15분 유휴)이 만료되었습니다.");
     }
 
     private static ResponseEntity<?> error(HttpStatus status, String error, String message) {
