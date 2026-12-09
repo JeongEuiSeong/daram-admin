@@ -118,7 +118,7 @@ class DaramManagementApiTests {
                 ))
                 .build();
 
-        ValidationResult result = validationService.validate(invalidSnapshot);
+        ValidationResult result = validationService.validate(invalidSnapshot, "sample-service", EnvironmentType.DEV);
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("BaseUrl must start with http:// or https://"));
         assertThat(result.errors()).anyMatch(e -> e.contains("ConnectionTimeout must be > 0"));
@@ -191,7 +191,7 @@ class DaramManagementApiTests {
         ConfigurationSnapshot snapshot = objectMapper.readValue(
                 UI_DRAFT_JSON.formatted("NO_AUTH", "sec-does-not-exist"), ConfigurationSnapshot.class);
 
-        ValidationResult result = validationService.validate(snapshot);
+        ValidationResult result = validationService.validate(snapshot, "sample-service", EnvironmentType.DEV);
 
         assertThat(result.valid()).isFalse();
         assertThat(result.errors()).anyMatch(e -> e.contains("sec-does-not-exist") && e.contains("molit-openapi"));
@@ -222,9 +222,9 @@ class DaramManagementApiTests {
                 .hasMessageContaining("Self-approval is forbidden");
 
         // 제3자 승인 -> 정상 통과 확인
-        ConfigurationDraftEntity approvedDraft = approvalService.approve(projectKey, EnvironmentType.PROD, "approver_bob");
+        ConfigurationDraftEntity approvedDraft = approvalService.approve(projectKey, EnvironmentType.PROD, "admin");
         assertThat(approvedDraft.getStatus()).isEqualTo(DraftStatus.APPROVED);
-        assertThat(approvedDraft.getApprovedBy()).isEqualTo("approver_bob");
+        assertThat(approvedDraft.getApprovedBy()).isEqualTo("admin");
     }
 
     @Test

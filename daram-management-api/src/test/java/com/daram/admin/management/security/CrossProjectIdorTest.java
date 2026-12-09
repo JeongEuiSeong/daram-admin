@@ -122,4 +122,22 @@ class CrossProjectIdorTest {
         assertThat(executionRepository.findByExecutionId("exec-other-1").orElseThrow().getStatus())
                 .isEqualTo(BatchExecutionStatus.RUNNING);
     }
+
+    @Test
+    @DisplayName("sample-service DEV 초안이 p-other의 시크릿 refId를 참조하면 검증에 실패한다")
+    void draftCannotReferenceOtherProjectSecret() throws Exception {
+        secretRepository.saveAndFlush(SecretEntity.builder()
+                .refId("ref-other-2").projectKey("p-other").envType(EnvironmentType.DEV)
+                .secretKey("DB_PASSWORD").encryptedValue("enc").providerType(SecretProviderType.DB_ENCRYPTED)
+                .build());
+        String draft = "{\"externalSystems\":[{\"systemId\":\"s1\",\"baseUrl\":\"https://example.com\","
+                + "\"secretReference\":{\"refId\":\"ref-other-2\"}}]}";
+        String base = "/api/v1/configs/sample-service/DEV";
+
+        mvc.perform(post(base + "/draft").session(fixtures.loginAs("operator1"))
+                .contentType("application/json").content(draft)).andExpect(status().isOk());
+        mvc.perform(post(base + "/validate").session(fixtures.loginAs("operator1")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(false));
+    }
 }

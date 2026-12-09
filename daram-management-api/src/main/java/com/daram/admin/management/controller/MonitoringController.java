@@ -8,6 +8,8 @@ import com.daram.admin.management.repository.ApiCallPayloadRepository;
 import com.daram.admin.management.repository.ApiCallRecordRepository;
 import com.daram.admin.management.security.project.ApiCallRecordProjectKeyResolver;
 import com.daram.admin.management.security.project.ProjectScoped;
+import com.daram.admin.management.security.SessionUsers;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -53,7 +55,8 @@ public class MonitoringController {
     @GetMapping("/records/{recordId}/payload")
     public ResponseEntity<ApiCallPayloadEntity> getPayload(
             @PathVariable("recordId") Long recordId,
-            @RequestHeader(name = "X-Operator", defaultValue = "operator") String operator) {
+            HttpServletRequest request) {
+        String operator = SessionUsers.currentUsername(request);
         return payloadRepository.findByRecordId(recordId)
                 .map(payload -> {
                     auditLogService.log("VIEW_PAYLOAD", "ApiCallPayload", String.valueOf(recordId), operator, "Viewed request/response payload");

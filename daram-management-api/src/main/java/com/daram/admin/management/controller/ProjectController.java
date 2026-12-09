@@ -4,6 +4,8 @@ import com.daram.admin.management.audit.AuditLogService;
 import com.daram.admin.management.domain.ProjectEntity;
 import com.daram.admin.management.repository.ProjectRepository;
 import com.daram.admin.management.security.project.ProjectAgnostic;
+import com.daram.admin.management.security.SessionUsers;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -38,7 +40,8 @@ public class ProjectController {
     @PostMapping
     public ResponseEntity<ProjectEntity> createProject(
             @RequestBody ProjectEntity request,
-            @RequestHeader(name = "X-Operator", defaultValue = "admin") String operator) {
+            HttpServletRequest httpRequest) {
+        String operator = SessionUsers.currentUsername(httpRequest);
         if (projectRepository.existsByProjectKey(request.getProjectKey())) {
             return ResponseEntity.badRequest().build();
         }
