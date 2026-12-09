@@ -1,5 +1,6 @@
 package com.daram.admin.management.service.validator;
 
+import com.daram.admin.common.enums.EnvironmentType;
 import com.daram.admin.common.model.*;
 import com.daram.admin.management.repository.SecretRepository;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +18,8 @@ public class StaticValidationService {
     private final SecretRepository secretRepository;
     private static final Set<String> ALLOWED_METHODS = Set.of("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS");
 
-    public ValidationResult validate(ConfigurationSnapshot snapshot) {
+    /** 시크릿 참조는 초안의 projectKey+envType 범위 안에서만 실존 검증한다(타 프로젝트 시크릿 참조 차단). */
+    public ValidationResult validate(ConfigurationSnapshot snapshot, String projectKey, EnvironmentType envType) {
         List<String> errors = new ArrayList<>();
 
         if (snapshot == null) {
@@ -27,7 +29,7 @@ public class StaticValidationService {
 
         if (snapshot.getExternalSystems() != null) {
             for (ExternalSystemModel system : snapshot.getExternalSystems()) {
-                validateSystem(system, errors);
+                validateSystem(system, projectKey, envType, errors);
             }
         }
 
@@ -46,7 +48,7 @@ public class StaticValidationService {
         return new ValidationResult(errors.isEmpty(), errors);
     }
 
-    private void validateSystem(ExternalSystemModel system, List<String> errors) {
+    private void validateSystem(ExternalSystemModel system, String projectKey, EnvironmentType envType, List<String> errors) {
         if (system.getSystemId() == null || system.getSystemId().isBlank()) {
             errors.add("ExternalSystem systemId is required");
         }
@@ -72,30 +74,30 @@ public class StaticValidationService {
                 && system.getSecretReference().getRefId() != null
                 && !system.getSecretReference().getRefId().isBlank()) {
             String refId = system.getSecretReference().getRefId();
-            if (secretRepository.findByRefId(refId).isEmpty()) {
+            if (secretRepository.findByRefIdAndProjectKeyAndEnvType(refId, projectKey, envType).isEmpty()) {
                 errors.add("Secret reference '" + refId + "' not found in database for system: " + system.getSystemId());
             }
         }
 
         if (system.getApiGroups() != null) {
             for (ApiGroupModel group : system.getApiGroups()) {
-                validateGroup(system.getSystemId(), group, errors);
+                validateGroup(system.getSystemId(), group, projectKey, envType, errors);
             }
         }
     }
 
-    private void validateGroup(String systemId, ApiGroupModel group, List<String> errors) {
+    private void validateGroup(String systemId, ApiGroupModel group, String projectKey, EnvironmentType envType, List<String> errors) {
         if (group.getGroupId() == null || group.getGroupId().isBlank()) {
             errors.add("ApiGroup groupId is required in system: " + systemId);
         }
         if (group.getApis() != null) {
             for (ApiDefinitionModel api : group.getApis()) {
-                validateApi(systemId, group.getGroupId(), api, errors);
+                validateApi(systemId, group.getGroupId(), api, projectKey, envType, errors);
             }
         }
     }
 
-    private void validateApi(String systemId, String groupId, ApiDefinitionModel api, List<String> errors) {
+    private void validateApi(String systemId, String groupId, ApiDefinitionModel api, String projectKey, EnvironmentType envType, List<String> errors) {
         String apiIdentifier = String.format("[%s/%s/%s]", systemId, groupId, api.getApiId());
         if (api.getApiId() == null || api.getApiId().isBlank()) {
             errors.add("apiId is required in " + apiIdentifier);
@@ -110,7 +112,7 @@ public class StaticValidationService {
             validateResilienceConfig(apiIdentifier, api.getResilienceConfig(), errors);
         }
         if (api.getSecretRefId() != null && !api.getSecretRefId().isBlank()) {
-            if (secretRepository.findByRefId(api.getSecretRefId()).isEmpty()) {
+            if (secretRepository.findByRefIdAndProjectKeyAndEnvType(api.getSecretRefId(), projectKey, envType).isEmpty()) {
                 errors.add("Secret reference '" + api.getSecretRefId() + "' not found in database for " + apiIdentifier);
             }
         }

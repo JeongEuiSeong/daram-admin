@@ -69,14 +69,12 @@ interface ApiConfigProps {
   projectKey: string;
   envType: EnvironmentType;
   canWrite: boolean;
-  operator: string;
 }
 
 export const ApiConfigPage: React.FC<ApiConfigProps> = ({
   projectKey,
   envType,
   canWrite,
-  operator,
 }) => {
   const [snapshot, setSnapshot] = useState<ConfigurationSnapshot | null>(null);
   const [systems, setSystems] = useState<ExternalSystem[]>([]);
@@ -206,7 +204,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
         ...currentSnap,
         externalSystems: updatedSystems,
       };
-      await saveDraft(projectKey, envType, newSnap, operator);
+      await saveDraft(projectKey, envType, newSnap);
       setSnapshot(newSnap);
       setSystems(updatedSystems);
       setActionMsg({ type: 'success', text: successMessage });

@@ -2,7 +2,12 @@ package com.daram.admin.management.security.interceptor;
 
 import com.daram.admin.common.enums.RoleType;
 import com.daram.admin.management.audit.AuditLogService;
+import com.daram.admin.management.domain.ProjectRole;
+import com.daram.admin.management.domain.ProjectStatus;
 import com.daram.admin.management.dto.AuthDto;
+import com.daram.admin.management.repository.ProjectRepository;
+import com.daram.admin.management.security.project.ProjectAccessService;
+import com.daram.admin.management.security.project.ProjectAgnostic;
 import com.daram.admin.management.service.AuthService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -10,18 +15,25 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.util.AntPathMatcher;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * 금융권 수준 RBAC 인가 차단 인터셉터
  * - 세션 검증 (15분 타임아웃 / 유효성)
- * - 사용자 그룹에 허용되지 않은 API 엔드포인트 접근 시 백엔드 차원에서 무조건 403 Forbidden 차단!
+ * - SUPER_ADMIN: 전체 허용 (보관된 프로젝트에 대한 쓰기만 409, 프로젝트 관리 API 제외)
+ * - 그 외: 프로젝트 단위 역할(project_members) 검사 + 전역 허용 목록. 판정 불가 시 403 (fail-closed)
  */
 @Component
 @RequiredArgsConstructor
@@ -31,6 +43,23 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
     private final ObjectMapper objectMapper;
     private final AuditLogService auditLogService;
+    private final ProjectAccessService projectAccessService;
+    private final ProjectRepository projectRepository;
+    private final ProjectKeyExtractor projectKeyExtractor;
+
+    private static final String ADMIN_PATH = "/api/v1/admin/**";
+    private static final String ADMIN_PROJECTS_PATH = "/api/v1/admin/projects/**";
+
+    /** 비 SUPER_ADMIN 전역 허용 목록: 경로 패턴 → 허용 HTTP 메서드 */
+    private static final Map<String, Set<String>> GLOBAL_ALLOWLIST = Map.of(
+            "/api/v1/projects", Set.of("GET"),
+            "/api/v1/projects/*", Set.of("GET"),
+            "/api/v1/auth/session", Set.of("GET", "POST"),
+            "/api/v1/auth/logout", Set.of("GET", "POST"),
+            "/api/v1/auth/page-access", Set.of("GET", "POST"),
+            "/api/v1/batches/cron-preview", Set.of("GET"),
+            "/api/v1/auth/users", Set.of("GET", "POST")
+    );
 
     private static final List<String> PUBLIC_PATHS = List.of(
             "/api/v1/auth/login/**",
@@ -79,52 +108,109 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        // 4. 최고 관리자 (SUPER_ADMIN)는 모든 API 접근 허용
+        boolean isWriteMethod = isWriteMethod(method);
+        // 매칭된 핸들러 패턴(없으면 원본 URI). 경로 정규화 차이(;matrix, 인코딩 등)로 인한 판정 우회를 막는다.
+        String handlerPattern = handlerPattern(request, uri);
+
+        // 4. 최고 관리자 (SUPER_ADMIN)는 모든 API 접근 허용 (단, 보관된 프로젝트에 대한 쓰기는 409)
         if (user.getRole() == RoleType.SUPER_ADMIN) {
+            if (isWriteMethod && handler instanceof HandlerMethod hm
+                    && !pathMatcher.match(ADMIN_PROJECTS_PATH, handlerPattern)
+                    && isArchived(projectKeyExtractor.extract(request, hm))) {
+                writeError(response, HttpStatus.CONFLICT, "PROJECT_ARCHIVED",
+                        "보관된 프로젝트는 변경할 수 없습니다. 먼저 프로젝트를 복구하세요.");
+                return false;
+            }
             return true;
         }
 
-        // 5. 그룹 기반 API 인가(Authorization) 검증
-        boolean isWriteMethod = "POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method)
-                || "DELETE".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method);
+        // 5. 관리자 전용 API(/api/v1/admin/**)는 프로젝트 역할과 무관하게 SUPER_ADMIN 전용
+        if (pathMatcher.match(ADMIN_PATH, uri) || pathMatcher.match(ADMIN_PATH, handlerPattern)) {
+            return deny(request, response, user, null, "SUPER_ADMIN 전용 API");
+        }
 
-        boolean isAllowed = false;
-        if (user.getAllowedMenus() != null) {
-            for (AuthDto.MenuPermissionDto menu : user.getAllowedMenus()) {
-                if (menu.getApiPatterns() != null) {
-                    for (String pattern : menu.getApiPatterns()) {
-                        if (pathMatcher.match(pattern.trim(), uri)) {
-                            if (isWriteMethod && !menu.isCanWrite()) {
-                                // 읽기 전용 권한인데 수정/생성 시도 시 차단
-                                continue;
-                            }
-                            isAllowed = true;
-                            break;
-                        }
-                    }
-                }
-                if (isAllowed) break;
+        // 6. 컨트롤러 핸들러가 아닌 요청(정적 리소스 등)은 프로젝트 검사 대상 아님
+        if (!(handler instanceof HandlerMethod handlerMethod)) {
+            return true;
+        }
+
+        // 7. 프로젝트 단위 인가: 매 요청 DB 조회(project_members), 세션 캐시 없음 → 회수 즉시 반영
+        Optional<String> projectKey = projectKeyExtractor.extract(request, handlerMethod);
+        if (projectKey.isPresent()) {
+            Optional<ProjectRole> role = projectAccessService.roleOf(user.getUserId(), projectKey.get());
+            if (role.isEmpty()) {
+                return deny(request, response, user, projectKey.get(), "프로젝트 멤버가 아니거나 비활성 프로젝트");
             }
+            if (isWriteMethod && !role.get().canWrite()) {
+                return deny(request, response, user, projectKey.get(), "쓰기 권한 없음 (" + role.get() + ")");
+            }
+            return true;
         }
 
-        if (!isAllowed) {
-            log.warn("[인가 거부 403] 사용자 '{}' (그룹: {})의 허용되지 않은 API 호출 차단: [{} {}]",
-                    user.getUsername(), user.getGroupCode(), method, uri);
+        // 8. 프로젝트를 특정할 수 없는 요청: @ProjectAgnostic + 전역 허용 목록만 통과 (fail-closed)
+        if (isProjectAgnostic(handlerMethod) && isGloballyAllowed(method, handlerPattern)) {
+            return true;
+        }
+        return deny(request, response, user, null, "프로젝트를 특정할 수 없거나 SUPER_ADMIN 전용 API");
+    }
 
-            auditLogService.logWithContext("RBAC_ACCESS_DENIED", "ApiEndpoint", uri, user.getUsername(),
-                    String.format("Blocked %s %s for group %s", method, uri, user.getGroupCode()),
+    private static String handlerPattern(HttpServletRequest request, String uri) {
+        Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        return pattern instanceof String p ? p : uri;
+    }
+
+    private static boolean isWriteMethod(String method) {
+        return "POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method)
+                || "DELETE".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method);
+    }
+
+    private boolean isArchived(Optional<String> projectKey) {
+        return projectKey
+                .flatMap(projectRepository::findByProjectKey)
+                .map(p -> p.getStatus() == ProjectStatus.ARCHIVED)
+                .orElse(false);
+    }
+
+    private static boolean isProjectAgnostic(HandlerMethod handlerMethod) {
+        return handlerMethod.hasMethodAnnotation(ProjectAgnostic.class)
+                || AnnotatedElementUtils.hasAnnotation(handlerMethod.getBeanType(), ProjectAgnostic.class);
+    }
+
+    /** 비 SUPER_ADMIN에게 허용되는 프로젝트 무관 API. 여기 없는 @ProjectAgnostic API는 SUPER_ADMIN 전용. */
+    private boolean isGloballyAllowed(String method, String path) {
+        String m = method.toUpperCase();
+        return GLOBAL_ALLOWLIST.entrySet().stream()
+                .anyMatch(e -> e.getValue().contains(m) && pathMatcher.match(e.getKey(), path));
+    }
+
+    private boolean deny(HttpServletRequest request, HttpServletResponse response,
+                         AuthDto.LoginSuccessResponse user, String projectKey, String reason) throws IOException {
+        String method = request.getMethod();
+        String uri = request.getRequestURI();
+        log.warn("[인가 거부 403] 사용자 '{}' 프로젝트 '{}' [{} {}] - {}", user.getUsername(), projectKey, method, uri, reason);
+
+        try {
+            auditLogService.logWithContext("PROJECT_ACCESS_DENIED",
+                    projectKey != null ? "Project" : "ApiEndpoint", projectKey != null ? projectKey : uri,
+                    user.getUsername(), String.format("Blocked %s %s: %s", method, uri, reason),
                     request.getRemoteAddr(), request.getHeader("User-Agent"), null, method, uri, 403, null, null);
-
-            response.setStatus(HttpStatus.FORBIDDEN.value());
-            response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write(objectMapper.writeValueAsString(Map.of(
-                    "status", 403,
-                    "error", "FORBIDDEN",
-                    "message", "접근 권한이 없습니다. (해당 API 엔드포인트는 소속 그룹에 인가되지 않았습니다.)"
-            )));
-            return false;
+        } catch (RuntimeException e) {
+            // 감사 로그 실패가 거부 판정을 바꾸지 않도록 한다 (차단은 계속 유지).
+            log.error("[감사 로그 실패] PROJECT_ACCESS_DENIED 기록 실패: {} {}", method, uri, e);
         }
 
-        return true;
+        writeError(response, HttpStatus.FORBIDDEN, "FORBIDDEN",
+                "접근 권한이 없습니다. (해당 프로젝트 또는 API에 대한 권한이 없습니다.)");
+        return false;
+    }
+
+    private void writeError(HttpServletResponse response, HttpStatus status, String error, String message) throws IOException {
+        response.setStatus(status.value());
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write(objectMapper.writeValueAsString(Map.of(
+                "status", status.value(),
+                "error", error,
+                "message", message
+        )));
     }
 }

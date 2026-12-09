@@ -1,10 +1,14 @@
 export type EnvironmentType = 'DEV' | 'QA' | 'PROD';
 
+export type ProjectRole = 'OPERATOR' | 'VIEWER';
+export type ProjectStatus = 'ACTIVE' | 'ARCHIVED';
+
 export interface Project {
   id: number;
   projectKey: string;
   name: string;
   description?: string;
+  status?: ProjectStatus;
   createdAt: string;
 }
 
@@ -178,6 +182,8 @@ export interface AuthSessionUser {
   groupCode: string;
   groupName: string;
   allowedMenus: MenuPermission[];
+  /** ACTIVE 프로젝트별 역할. SUPER_ADMIN은 빈 맵(role 로 전체 권한 판단). */
+  projectRoles: Record<string, ProjectRole>;
   lastLoginAt?: string;
 }
 
@@ -187,14 +193,50 @@ export interface UserSummary {
   email: string;
   role: string;
   status: 'ACTIVE' | 'LOCKED' | 'DORMANT';
-  failedLoginAttempts: number;
-  lockedAt?: string;
-  lastLoginAt?: string;
-  passwordChangedAt?: string;
-  groupId?: number;
-  groupName?: string;
-  otpEnabled?: boolean;
+  // 운영자 조회 시 계정 상세 필드는 null
+  failedLoginAttempts?: number | null;
+  lockedAt?: string | null;
+  lastLoginAt?: string | null;
+  passwordChangedAt?: string | null;
+  groupId?: number | null;
+  groupName?: string | null;
+  otpEnabled?: boolean | null;
   createdAt: string;
+  projectRoles: Record<string, ProjectRole>;
+}
+
+export interface ProjectSummary {
+  projectKey: string;
+  name: string;
+  description?: string | null;
+  status: ProjectStatus;
+  createdAt: string;
+  archivedAt?: string | null;
+  archivedBy?: string | null;
+  memberCount: number;
+  permanentDeleteAvailableAt?: string | null;
+}
+
+export interface Precondition {
+  code: 'ARCHIVED_7_DAYS' | 'NO_ACTIVE_INSTANCES' | 'NO_RUNNING_BATCH' | string;
+  passed: boolean;
+  message: string;
+}
+
+export interface DeletionPreview {
+  projectKey: string;
+  deletable: boolean;
+  preconditions: Precondition[];
+  rowCounts: Record<string, number>;
+}
+
+export interface ProjectMember {
+  userId: number;
+  username: string;
+  email: string;
+  role: ProjectRole;
+  grantedBy?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface UserGroup {

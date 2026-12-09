@@ -14,6 +14,7 @@ import {
   LogOut,
   ShieldCheck,
   Clock,
+  FolderKanban,
 } from 'lucide-react';
 import { AuthSessionUser } from '../types';
 
@@ -29,7 +30,8 @@ export type NavTab =
   | 'monitoring'
   | 'test-console'
   | 'audit-logs'
-  | 'user-management';
+  | 'user-management'
+  | 'project-management';
 
 interface SidebarProps {
   currentTab: NavTab;
@@ -52,6 +54,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, curre
     { id: 'test-console', menuCode: 'TEST_CONSOLE', label: 'API 테스트 콘솔', icon: <Terminal size={18} /> },
     { id: 'audit-logs', menuCode: 'AUDIT_LOGS', label: '감사 및 접근 이력', icon: <ShieldAlert size={18} /> },
     { id: 'user-management', menuCode: 'USER_MANAGEMENT', label: '사용자 & 권한 관리', icon: <Users size={18} /> },
+    { id: 'project-management', menuCode: 'PROJECT_MANAGEMENT', label: '프로젝트 관리', icon: <FolderKanban size={18} /> },
   ];
 
   // RBAC: 사용자의 allowedMenus에 포함된 메뉴만 필터링 (최고 관리자는 전체 허용)
@@ -68,7 +71,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, curre
         </div>
         <div>
           <h1 className="font-bold text-white tracking-wide text-base">DARAM ADMIN</h1>
-          <p className="text-xs text-indigo-400 font-mono font-medium">{currentUser.groupName}</p>
+          <p className="text-xs text-indigo-400 font-mono font-medium">{currentUser.groupName || currentUser.role}</p>
         </div>
       </div>
 

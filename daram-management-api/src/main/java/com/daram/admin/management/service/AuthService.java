@@ -6,6 +6,7 @@ import com.daram.admin.management.domain.*;
 import com.daram.admin.management.dto.AuthDto;
 import com.daram.admin.management.repository.*;
 import com.daram.admin.management.security.policy.PasswordValidator;
+import com.daram.admin.management.security.project.ProjectAccessService;
 import com.daram.admin.management.security.session.SessionControlManager;
 import com.daram.admin.management.security.totp.TotpUtil;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,6 +17,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -31,11 +33,14 @@ public class AuthService {
     private final UserRepository userRepository;
     private final UserGroupRepository groupRepository;
     private final MenuRepository menuRepository;
-    private final GroupMenuRepository groupMenuRepository;
     private final PageAccessLogRepository pageAccessLogRepository;
+    private final ProjectRepository projectRepository;
+    private final ProjectMemberRepository projectMemberRepository;
+    private final ProjectAccessService projectAccessService;
     private final PasswordEncoder passwordEncoder;
     private final SessionControlManager sessionControlManager;
     private final AuditLogService auditLogService;
+    private final Clock clock;
 
     /**
      * 1단계 로그인: ID & PW 검증
@@ -164,6 +169,7 @@ public class AuthService {
         }
 
         // 로그인 완전 성공!
+        recordOtpUse(user, request.getOtpCode());
         user.setFailedLoginAttempts(0);
         user.setLastLoginAt(Instant.now());
         userRepository.save(user);
@@ -176,21 +182,7 @@ public class AuthService {
         // 중복 로그인 방지: 동일 계정의 기존 접속 세션 즉각 강제 파기!
         sessionControlManager.registerSession(username, session);
 
-        // 허용 메뉴 권한 계산
-        List<AuthDto.MenuPermissionDto> allowedMenus = getMenusForUser(user);
-
-        UserGroupEntity group = user.getGroupId() != null ? groupRepository.findById(user.getGroupId()).orElse(null) : null;
-
-        AuthDto.LoginSuccessResponse response = AuthDto.LoginSuccessResponse.builder()
-                .userId(user.getId())
-                .username(user.getUsername())
-                .email(user.getEmail())
-                .role(user.getRole())
-                .groupCode(group != null ? group.getGroupCode() : "NONE")
-                .groupName(group != null ? group.getGroupName() : "미지정")
-                .allowedMenus(allowedMenus)
-                .lastLoginAt(user.getLastLoginAt())
-                .build();
+        AuthDto.LoginSuccessResponse response = buildSessionUser(user);
 
         session.setAttribute(SESSION_USER_KEY, response);
 
@@ -198,6 +190,60 @@ public class AuthService {
                 "2FA Authentication succeeded. Session created with 15m timeout", clientIp, userAgent, null, null, null, 200, null, null);
 
         return response;
+    }
+
+    /** 재인증(영구 삭제 등)에서 같은 OTP 를 재사용할 수 없는 시간 창 */
+    private static final Duration OTP_REUSE_WINDOW = Duration.ofSeconds(90);
+
+    /**
+     * 민감 작업 재인증용 OTP 검증. 유효한 TOTP 이면서, 직전에 사용된 동일 코드가 90초 이내에 다시 쓰이지 않아야 한다.
+     * 성공 시 사용한 코드/시각을 기록해 재사용(replay)을 차단한다. 실패는 false (계정 잠금 카운트는 건드리지 않음).
+     */
+    @Transactional
+    public boolean verifyOtpForReauth(String username, String otpCode) {
+        if (username == null || otpCode == null) {
+            return false;
+        }
+        UserEntity user = userRepository.findByUsername(username).orElse(null);
+        if (user == null || user.getStatus() != UserStatus.ACTIVE
+                || !TotpUtil.verifyCode(user.getOtpSecret(), otpCode)) {
+            return false;
+        }
+        if (otpCode.equals(user.getLastOtpCode()) && user.getLastOtpAt() != null
+                && Duration.between(user.getLastOtpAt(), Instant.now(clock)).compareTo(OTP_REUSE_WINDOW) < 0) {
+            return false;
+        }
+        recordOtpUse(user, otpCode);
+        userRepository.save(user);
+        return true;
+    }
+
+    private void recordOtpUse(UserEntity user, String otpCode) {
+        user.setLastOtpCode(otpCode);
+        user.setLastOtpAt(Instant.now(clock));
+    }
+
+    /**
+     * 로그인 성공 시 세션에 저장할 사용자 DTO를 구성한다 (허용 메뉴 + 그룹 정보).
+     */
+    public AuthDto.LoginSuccessResponse buildSessionUser(UserEntity user) {
+        // 허용 메뉴 권한 계산
+        List<AuthDto.MenuPermissionDto> allowedMenus = getMenusForUser(user);
+
+        UserGroupEntity group = user.getGroupId() != null ? groupRepository.findById(user.getGroupId()).orElse(null) : null;
+
+        return AuthDto.LoginSuccessResponse.builder()
+                .userId(user.getId())
+                .username(user.getUsername())
+                .email(user.getEmail())
+                .role(user.getRole())
+                .groupCode(group != null ? group.getGroupCode() : "NONE")
+                .groupName(group != null ? group.getGroupName() : "미지정")
+                .allowedMenus(allowedMenus)
+                .projectRoles(user.getRole() == RoleType.SUPER_ADMIN
+                        ? Map.of() : new TreeMap<>(projectAccessService.rolesOf(user.getId())))
+                .lastLoginAt(user.getLastLoginAt())
+                .build();
     }
 
     /**
@@ -228,119 +274,174 @@ public class AuthService {
     }
 
     /**
-     * 신규 사용자 등록 (비밀번호 복잡도 체크)
+     * 신규 사용자 등록 (비밀번호 복잡도 체크) + 프로젝트 멤버십을 한 트랜잭션으로 저장.
+     * <ul>
+     *   <li>SUPER_ADMIN 요청자: 멤버십 0개 이상. {@code superAdmin=true}면 최고관리자 계정(멤버십 없음).</li>
+     *   <li>그 외 요청자: 멤버십 1개 이상, 모든 projectKey가 요청자가 OPERATOR인 ACTIVE 프로젝트여야 함.
+     *       {@code superAdmin=true} 불가. 위반 시 아무것도 저장하지 않고 SecurityException.</li>
+     * </ul>
+     * 권한 검사는 저장 전에 모두 끝낸다(부분 생성 금지). 같은 아이디가 있으면 IllegalStateException(409).
      */
     @Transactional
     public UserEntity createUser(AuthDto.CreateUserRequest request, String operatorUsername) {
         UserEntity operator = userRepository.findByUsername(operatorUsername)
-                .orElseThrow(() -> new IllegalArgumentException("관리자를 찾을 수 없습니다."));
+                .orElseThrow(() -> new SecurityException("요청자를 확인할 수 없습니다."));
+        boolean actorIsSuper = operator.getRole() == RoleType.SUPER_ADMIN;
+        List<AuthDto.MembershipRequest> memberships = request.getMemberships() != null ? request.getMemberships() : List.of();
 
-        if (operator.getRole() != RoleType.SUPER_ADMIN) {
-            throw new SecurityException("신규 사용자 등록은 최고 관리자(SUPER_ADMIN)만 가능합니다.");
+        // 1. 권한 검사 (저장 전)
+        if (request.isSuperAdmin()) {
+            if (!actorIsSuper) {
+                throw new SecurityException("최고관리자 계정은 최고관리자만 생성할 수 있습니다.");
+            }
+            if (!memberships.isEmpty()) {
+                throw new IllegalArgumentException("최고관리자 계정에는 프로젝트 멤버십을 지정할 수 없습니다.");
+            }
+        }
+        if (!actorIsSuper) {
+            if (memberships.isEmpty()) {
+                throw new SecurityException("사용자 등록 시 본인이 운영하는 프로젝트 역할을 1개 이상 지정해야 합니다.");
+            }
+            Set<String> operatorKeys = projectAccessService.operatorProjectKeys(operator.getId());
+            for (AuthDto.MembershipRequest m : memberships) {
+                // R12: OPERATOR 권한 부여는 최고관리자만 (부계정이 승인자가 되는 4-eyes 우회 차단)
+                if (m != null && m.getRole() == ProjectRole.OPERATOR) {
+                    throw new SecurityException("운영자(OPERATOR) 권한은 최고관리자만 부여할 수 있습니다.");
+                }
+                if (m == null || m.getProjectKey() == null || !operatorKeys.contains(m.getProjectKey())) {
+                    throw new SecurityException("본인이 OPERATOR가 아닌 프로젝트에는 사용자를 등록할 수 없습니다.");
+                }
+            }
         }
 
+        // 2. 입력 검증
+        Set<String> seenKeys = new HashSet<>();
+        for (AuthDto.MembershipRequest m : memberships) {
+            if (m == null || m.getProjectKey() == null || m.getRole() == null) {
+                throw new IllegalArgumentException("멤버십에는 projectKey와 role(OPERATOR/VIEWER)이 필요합니다.");
+            }
+            if (!seenKeys.add(m.getProjectKey())) {
+                throw new IllegalArgumentException("같은 프로젝트가 중복 지정되었습니다: " + m.getProjectKey());
+            }
+            ProjectEntity target = projectRepository.findByProjectKey(m.getProjectKey())
+                    .orElseThrow(() -> new IllegalArgumentException("존재하지 않는 프로젝트입니다: " + m.getProjectKey()));
+            if (target.getStatus() == ProjectStatus.ARCHIVED) {
+                throw new IllegalArgumentException("보관(ARCHIVED)된 프로젝트에는 멤버십을 지정할 수 없습니다: " + m.getProjectKey());
+            }
+        }
+        if (request.getUsername() == null || request.getUsername().isBlank()) {
+            throw new IllegalArgumentException("아이디를 입력해주세요.");
+        }
         if (userRepository.existsByUsername(request.getUsername())) {
-            throw new IllegalArgumentException("이미 존재하는 사용자 아이디입니다.");
+            throw new IllegalStateException("이미 존재하는 사용자 아이디입니다.");
         }
 
         // 금융권 비밀번호 복잡도 엄격 검증!
         PasswordValidator.validate(request.getPassword(), request.getUsername());
 
-        String otpSecret = TotpUtil.generateSecretKey();
+        // 3. 저장 (users.role 은 표시용: SUPER_ADMIN 여부 + 운영자 여부)
+        RoleType role;
+        if (request.isSuperAdmin()) {
+            role = RoleType.SUPER_ADMIN;
+        } else if (memberships.stream().anyMatch(m -> m.getRole() == ProjectRole.OPERATOR)) {
+            role = RoleType.OPERATOR;
+        } else {
+            role = RoleType.VIEWER;
+        }
+        // R9: otpSecret 은 비워 두어 최초 로그인 시 REQUIRE_OTP_SETUP(QR 등록) 흐름을 타게 한다.
         UserEntity newUser = UserEntity.builder()
                 .username(request.getUsername())
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
                 .email(request.getEmail())
-                .role(request.getRole() != null ? request.getRole() : RoleType.OPERATOR)
-                .groupId(request.getGroupId() != null ? request.getGroupId() : 2L)
+                .role(role)
+                .groupId(role == RoleType.SUPER_ADMIN ? 1L : 2L)
                 .status(UserStatus.ACTIVE)
                 .failedLoginAttempts(0)
-                .otpSecret(otpSecret)
                 .otpEnabled(true)
                 .passwordChangedAt(Instant.now())
                 .build();
 
         UserEntity saved = userRepository.save(newUser);
-        auditLogService.log("CREATE_USER", "User", saved.getUsername(), operatorUsername, "New user created");
+        auditLogService.log("CREATE_USER", "User", saved.getUsername(), operatorUsername,
+                "New user created (role=" + role + ", memberships=" + memberships.size() + ")");
+        for (AuthDto.MembershipRequest m : memberships) {
+            projectMemberRepository.save(ProjectMemberEntity.builder()
+                    .projectKey(m.getProjectKey()).userId(saved.getId()).projectRole(m.getRole())
+                    .grantedBy(operatorUsername).build());
+            auditLogService.log("GRANT_PROJECT_ROLE", "ProjectMember", m.getProjectKey() + ":" + saved.getUsername(),
+                    operatorUsername, "{\"projectKey\":\"" + m.getProjectKey() + "\",\"user\":\"" + saved.getUsername()
+                            + "\",\"role\":\"" + m.getRole() + "\"}");
+        }
         return saved;
     }
 
-    /**
-     * 사용자 그룹 변경
-     */
-    @Transactional
-    public void updateUserGroup(Long userId, Long newGroupId, String operatorUsername) {
-        UserEntity operator = userRepository.findByUsername(operatorUsername)
-                .orElseThrow(() -> new IllegalArgumentException("관리자를 찾을 수 없습니다."));
-
-        if (operator.getRole() != RoleType.SUPER_ADMIN) {
-            throw new SecurityException("사용자 권한 그룹 변경은 최고 관리자만 가능합니다.");
-        }
-
-        UserEntity user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
-
-        Long oldGroup = user.getGroupId();
-        user.setGroupId(newGroupId);
-        userRepository.save(user);
-
-        // 권한 변경 시 기존 세션 즉각 만료하여 새 권한을 다시 로드하도록 강제
-        sessionControlManager.forceExpireUser(user.getUsername());
-
-        auditLogService.log("UPDATE_USER_GROUP", "User", user.getUsername(), operatorUsername,
-                String.format("Group changed from %d to %d", oldGroup, newGroupId));
-    }
+    /** 프로젝트 범위 메뉴: 비 SUPER_ADMIN 멤버가 (읽기로) 보는 메뉴 */
+    static final Set<String> PROJECT_SCOPED_MENUS = Set.of(
+            "DASHBOARD", "SYSTEM_API", "FEATURE_FLAGS", "SYSTEM_POLICIES", "SECRETS",
+            "DRAFT_PUBLISH", "SNAPSHOTS", "BATCH_GOVERNANCE", "MONITORING", "TEST_CONSOLE");
+    static final String USER_MANAGEMENT_MENU = "USER_MANAGEMENT";
 
     /**
-     * 사용자별 허용 메뉴 및 API 패턴 목록 조회
+     * 사용자별 메뉴 (UI 표시용, 권한 판정에는 쓰지 않음 — 인터셉터가 매 요청 project_members 로 판정).
+     * SUPER_ADMIN: 전체 메뉴. 그 외: 멤버십 0개면 빈 목록, 있으면 프로젝트 범위 메뉴 + (OPERATOR가 하나라도 있으면)
+     * USER_MANAGEMENT. canWrite 는 OPERATOR가 하나라도 있으면 true (실제 쓰기 가능 여부는 projectRoles 로 판단).
      */
     public List<AuthDto.MenuPermissionDto> getMenusForUser(UserEntity user) {
         List<MenuEntity> allMenus = menuRepository.findAllByOrderByOrderNoAsc();
         if (user.getRole() == RoleType.SUPER_ADMIN) {
-            // 슈퍼어드민은 모든 메뉴에 대한 R/W 권한 보유
-            List<AuthDto.MenuPermissionDto> result = new ArrayList<>();
-            for (MenuEntity m : allMenus) {
-                result.add(AuthDto.MenuPermissionDto.builder()
-                        .menuCode(m.getMenuCode())
-                        .menuName(m.getMenuName())
-                        .path(m.getPath())
-                        .icon(m.getIcon())
-                        .orderNo(m.getOrderNo())
-                        .canRead(true)
-                        .canWrite(true)
-                        .apiPatterns(m.getApiPatterns() != null ? Arrays.asList(m.getApiPatterns().split(",")) : List.of())
-                        .build());
-            }
-            return result;
+            return allMenus.stream().map(m -> toMenuDto(m, true)).toList();
         }
-
-        if (user.getGroupId() == null) {
+        Map<String, ProjectRole> roles = projectAccessService.rolesOf(user.getId());
+        if (roles.isEmpty()) {
             return List.of();
         }
+        boolean anyOperator = roles.containsValue(ProjectRole.OPERATOR);
+        return allMenus.stream()
+                .filter(m -> PROJECT_SCOPED_MENUS.contains(m.getMenuCode())
+                        || (anyOperator && USER_MANAGEMENT_MENU.equals(m.getMenuCode())))
+                .map(m -> toMenuDto(m, anyOperator))
+                .toList();
+    }
 
-        List<GroupMenuEntity> groupMenus = groupMenuRepository.findByGroupId(user.getGroupId());
-        Map<String, GroupMenuEntity> permissionMap = new HashMap<>();
-        for (GroupMenuEntity gm : groupMenus) {
-            permissionMap.put(gm.getMenuCode(), gm);
+    private static AuthDto.MenuPermissionDto toMenuDto(MenuEntity m, boolean canWrite) {
+        return AuthDto.MenuPermissionDto.builder()
+                .menuCode(m.getMenuCode())
+                .menuName(m.getMenuName())
+                .path(m.getPath())
+                .icon(m.getIcon())
+                .orderNo(m.getOrderNo())
+                .canRead(true)
+                .canWrite(canWrite)
+                .apiPatterns(m.getApiPatterns() != null ? Arrays.asList(m.getApiPatterns().split(",")) : List.of())
+                .build();
+    }
+
+    /**
+     * 세션 사용자 재계산: DB 기준으로 메뉴·projectRoles 를 다시 만들어 세션 값도 갱신한다.
+     * 사용자가 삭제되었거나 ACTIVE 가 아니면 세션을 파기하고 empty.
+     */
+    @Transactional(readOnly = true)
+    public Optional<AuthDto.LoginSuccessResponse> refreshSessionUser(HttpSession session) {
+        if (session == null) {
+            return Optional.empty();
         }
-
-        List<AuthDto.MenuPermissionDto> result = new ArrayList<>();
-        for (MenuEntity m : allMenus) {
-            GroupMenuEntity gm = permissionMap.get(m.getMenuCode());
-            if (gm != null && gm.getCanRead()) {
-                result.add(AuthDto.MenuPermissionDto.builder()
-                        .menuCode(m.getMenuCode())
-                        .menuName(m.getMenuName())
-                        .path(m.getPath())
-                        .icon(m.getIcon())
-                        .orderNo(m.getOrderNo())
-                        .canRead(gm.getCanRead())
-                        .canWrite(gm.getCanWrite())
-                        .apiPatterns(m.getApiPatterns() != null ? Arrays.asList(m.getApiPatterns().split(",")) : List.of())
-                        .build());
+        Object current = session.getAttribute(SESSION_USER_KEY);
+        if (!(current instanceof AuthDto.LoginSuccessResponse cached) || cached.getUserId() == null) {
+            return Optional.empty();
+        }
+        Optional<UserEntity> user = userRepository.findById(cached.getUserId())
+                .filter(u -> u.getStatus() == UserStatus.ACTIVE);
+        if (user.isEmpty()) {
+            try {
+                session.invalidate();
+            } catch (IllegalStateException ignored) {
+                // 이미 파기됨
             }
+            return Optional.empty();
         }
-        return result;
+        AuthDto.LoginSuccessResponse refreshed = buildSessionUser(user.get());
+        session.setAttribute(SESSION_USER_KEY, refreshed);
+        return Optional.of(refreshed);
     }
 
     /**
@@ -364,12 +465,63 @@ public class AuthService {
         pageAccessLogRepository.save(logEntity);
     }
 
-    public List<AuthDto.UserSummaryDto> listUsers() {
-        List<UserEntity> users = userRepository.findAll();
+    /**
+     * 사용자 목록.
+     * SUPER_ADMIN: 전체 사용자 + 전체 멤버십.
+     * 어느 프로젝트든 OPERATOR: 자기 운영 프로젝트에 멤버십이 있는 비 SUPER_ADMIN 사용자만, projectRoles 도 그 프로젝트로 제한.
+     * 운영자 뷰의 role 은 보이는 projectRoles 에서 파생하고, 계정 단위 필드(잠금·로그인·비밀번호·그룹·OTP)는 null.
+     * 그 외(VIEWER 전용·멤버십 없음): SecurityException(403).
+     */
+    @Transactional(readOnly = true)
+    public List<AuthDto.UserSummaryDto> listUsers(String actorUsername) {
+        UserEntity actor = actorUsername != null ? userRepository.findByUsername(actorUsername).orElse(null) : null;
+        if (actor == null) {
+            throw new SecurityException("요청자를 확인할 수 없습니다.");
+        }
+
+        List<UserEntity> users;
+        List<ProjectMemberEntity> visibleMemberships;
+        if (actor.getRole() == RoleType.SUPER_ADMIN) {
+            users = userRepository.findAll();
+            visibleMemberships = projectMemberRepository.findAll();
+        } else {
+            Set<String> operatorKeys = projectAccessService.operatorProjectKeys(actor.getId());
+            if (operatorKeys.isEmpty()) {
+                throw new SecurityException("사용자 목록은 프로젝트 OPERATOR 또는 최고관리자만 조회할 수 있습니다.");
+            }
+            visibleMemberships = projectMemberRepository.findByProjectKeyIn(operatorKeys);
+            Set<Long> userIds = new HashSet<>();
+            visibleMemberships.forEach(m -> userIds.add(m.getUserId()));
+            users = userRepository.findAllById(userIds).stream()
+                    .filter(u -> u.getRole() != RoleType.SUPER_ADMIN)
+                    .toList();
+        }
+
+        Map<Long, Map<String, ProjectRole>> rolesByUser = new HashMap<>();
+        for (ProjectMemberEntity m : visibleMemberships) {
+            rolesByUser.computeIfAbsent(m.getUserId(), k -> new TreeMap<>()).put(m.getProjectKey(), m.getProjectRole());
+        }
         Map<Long, String> groupNames = new HashMap<>();
         groupRepository.findAll().forEach(g -> groupNames.put(g.getId(), g.getGroupName()));
 
         List<AuthDto.UserSummaryDto> list = new ArrayList<>();
+        if (actor.getRole() != RoleType.SUPER_ADMIN) {
+            // 운영자 뷰: 전역 users.role(다른 프로젝트 역할이 드러남)과 조치할 수 없는 계정 단위 필드를 노출하지 않는다.
+            for (UserEntity u : users) {
+                Map<String, ProjectRole> visible = rolesByUser.getOrDefault(u.getId(), Map.of());
+                list.add(AuthDto.UserSummaryDto.builder()
+                        .id(u.getId())
+                        .username(u.getUsername())
+                        .email(u.getEmail())
+                        .role(visible.containsValue(ProjectRole.OPERATOR) ? RoleType.OPERATOR : RoleType.VIEWER)
+                        .status(u.getStatus())
+                        .createdAt(u.getCreatedAt())
+                        .projectRoles(visible)
+                        .build());
+            }
+            list.sort(Comparator.comparing(AuthDto.UserSummaryDto::getUsername));
+            return list;
+        }
         for (UserEntity u : users) {
             list.add(AuthDto.UserSummaryDto.builder()
                     .id(u.getId())
@@ -385,8 +537,10 @@ public class AuthService {
                     .groupName(groupNames.getOrDefault(u.getGroupId(), "미지정"))
                     .otpEnabled(u.getOtpEnabled())
                     .createdAt(u.getCreatedAt())
+                    .projectRoles(rolesByUser.getOrDefault(u.getId(), Map.of()))
                     .build());
         }
+        list.sort(Comparator.comparing(AuthDto.UserSummaryDto::getUsername));
         return list;
     }
 

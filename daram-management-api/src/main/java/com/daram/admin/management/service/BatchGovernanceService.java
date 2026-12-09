@@ -290,7 +290,9 @@ public class BatchGovernanceService {
      */
     @Transactional
     public String stopExecution(String projectKey, EnvironmentType envType, String executionId, String operator) {
-        BatchJobExecutionEntity exec = executionRepository.findByExecutionId(executionId)
+        // 경로의 projectKey/envType로 범위 한정: 타 프로젝트 실행 ID는 미존재와 동일하게 응답한다.
+        BatchJobExecutionEntity exec = executionRepository
+                .findByExecutionIdAndProjectKeyAndEnvType(executionId, projectKey, envType)
                 .orElseThrow(() -> new IllegalArgumentException("실행 이력을 찾을 수 없습니다: " + executionId));
 
         if (exec.getStatus() != BatchExecutionStatus.RUNNING) {

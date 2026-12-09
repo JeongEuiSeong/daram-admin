@@ -21,14 +21,12 @@ interface FeatureFlagsProps {
   projectKey: string;
   envType: EnvironmentType;
   canWrite: boolean;
-  operator: string;
 }
 
 export const FeatureFlagsPage: React.FC<FeatureFlagsProps> = ({
   projectKey,
   envType,
   canWrite,
-  operator,
 }) => {
   const [snapshot, setSnapshot] = useState<ConfigurationSnapshot | null>(null);
   const [flags, setFlags] = useState<FeatureFlag[]>([]);
@@ -86,7 +84,7 @@ export const FeatureFlagsPage: React.FC<FeatureFlagsProps> = ({
         ...currentSnap,
         featureFlags: updatedFlags,
       };
-      await saveDraft(projectKey, envType, newSnap, operator);
+      await saveDraft(projectKey, envType, newSnap);
       setSnapshot(newSnap);
       setFlags(updatedFlags);
       setActionMsg({ type: 'success', text: successMessage });

@@ -19,14 +19,12 @@ interface SecretsProps {
   projectKey: string;
   envType: EnvironmentType;
   canWrite: boolean;
-  operator: string;
 }
 
 export const SecretsPage: React.FC<SecretsProps> = ({
   projectKey,
   envType,
   canWrite,
-  operator,
 }) => {
   const [secrets, setSecrets] = useState<SecretItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,7 +70,7 @@ export const SecretsPage: React.FC<SecretsProps> = ({
 
     setActionMsg(null);
     try {
-      await createSecret(projectKey, envType, formSecretKey, formPlainValue, operator);
+      await createSecret(projectKey, envType, formSecretKey, formPlainValue);
       setShowModal(false);
       setFormSecretKey('');
       setFormPlainValue('');
@@ -96,7 +94,7 @@ export const SecretsPage: React.FC<SecretsProps> = ({
 
     setActionMsg(null);
     try {
-      await deleteSecret(projectKey, envType, sec.refId, operator);
+      await deleteSecret(projectKey, envType, sec.refId);
       setActionMsg({ type: 'success', text: `시크릿 '${sec.secretKey}'이 성공적으로 삭제되었습니다.` });
       loadSecrets();
     } catch (err: any) {

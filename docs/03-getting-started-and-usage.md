@@ -11,7 +11,7 @@
 ## 2. 빌드 및 전체 테스트 실행
 
 ```bash
-# 1. 플랫폼 핵심 4개 모듈 클린 빌드 + 단위/통합 테스트 (49개 테스트 전원 실행)
+# 1. 플랫폼 핵심 4개 모듈 클린 빌드 + 단위/통합 테스트 (136개 테스트 전원 실행)
 ./mvnw clean install
 
 # 2. 샘플 비즈니스/배치 서비스 패키징 (~/.m2 에 install된 SDK 사용)
@@ -54,13 +54,15 @@ npm run dev --prefix daram-admin-ui
 
 ## 4. 시드(초기) 계정 및 Google OTP 로그인 방법
 
+> 일반 사용자의 권한은 프로젝트별 역할(`OPERATOR`/`VIEWER`)이며, 사용자 관리는 `OPERATOR`가 자기 프로젝트 범위에서 아이디 정확 일치로 멤버를 추가·변경·회수합니다. 프로젝트 생성·보관·영구 삭제는 `admin`(`SUPER_ADMIN`) 전용 "프로젝트 관리" 화면에서 수행합니다.
+
 초기 DB 생성 시 [DataInitializer.java](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/java/com/daram/admin/management/security/DataInitializer.java#L46-L52)가 아래 5개 계정을 등록합니다:
 
 | 아이디 | 초기 비밀번호 | 역할 / 권한 그룹 | 상태 | OTP 시크릿 키 (Base32) |
 | :--- | :--- | :--- | :--- | :--- |
-| `admin` | `DaramMaster2026!#` *(로컬 DB에서 `password1!`로 재설정했을 수 있음)* | `SUPER_ADMIN` (전체 메뉴 읽기/쓰기 + 사용자 관리) | `ACTIVE` | `JBSWY3DPEHPK3PXP` |
-| `operator1` | `Operator2026!#` | `OPERATOR` (사용자 관리 제외 운영 메뉴 쓰기 가능) | `ACTIVE` | `JBSWY3DPEHPK3PXQ` |
-| `viewer1` | `Viewer2026!#` | `VIEWER` (대시보드/모니터링/스냅샷/감사/배치 **읽기 전용**) | `ACTIVE` | `JBSWY3DPEHPK3PXT` |
+| `admin` | `DaramMaster2026!#` *(로컬 DB에서 `password1!`로 재설정했을 수 있음)* | `SUPER_ADMIN` (전 프로젝트 + 프로젝트 관리·감사 로그·계정 관리) | `ACTIVE` | `JBSWY3DPEHPK3PXP` |
+| `operator1` | `Operator2026!#` | `OPERATOR` (배정된 프로젝트의 읽기/쓰기 + 해당 프로젝트 멤버·사용자 관리) | `ACTIVE` | `JBSWY3DPEHPK3PXQ` |
+| `viewer1` | `Viewer2026!#` | `VIEWER` (배정된 프로젝트 **읽기 전용**) | `ACTIVE` | `JBSWY3DPEHPK3PXT` |
 | `locked_user` | `Locked2026!#` | `OPERATOR` | `LOCKED` (5회 실패 잠금 시연용) | `JBSWY3DPEHPK3PXR` |
 | `dormant_user` | `Dormant2026!#` | `VIEWER` | `DORMANT` (100일 미접속 휴면 시연용) | `JBSWY3DPEHPK3PXS` |
 

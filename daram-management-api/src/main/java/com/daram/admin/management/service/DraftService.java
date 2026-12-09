@@ -78,7 +78,7 @@ public class DraftService {
             return new ValidationResult(false, java.util.List.of("JSON Deserialization failed"));
         }
 
-        ValidationResult result = validationService.validate(snapshot);
+        ValidationResult result = validationService.validate(snapshot, projectKey, envType);
         if (result.valid()) {
             draft.setStatus(DraftStatus.VALIDATED);
             draft.setValidationError(null);

@@ -10,7 +10,10 @@ import com.daram.admin.management.service.ApprovalService;
 import com.daram.admin.management.service.DraftService;
 import com.daram.admin.management.service.PublishService;
 import com.daram.admin.management.service.validator.StaticValidationService.ValidationResult;
+import com.daram.admin.management.security.SessionUsers;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -41,7 +44,8 @@ public class ConfigurationController {
             @PathVariable("projectKey") String projectKey,
             @PathVariable("envType") EnvironmentType envType,
             @RequestBody ConfigurationSnapshot snapshot,
-            @RequestHeader(name = "X-Operator", defaultValue = "operator") String operator) {
+            HttpServletRequest request) {
+        String operator = SessionUsers.currentUsername(request);
         ConfigurationDraftEntity draft = draftService.saveOrUpdateDraft(projectKey, envType, snapshot, operator);
         auditLogService.log("SAVE_DRAFT", "Draft", projectKey + ":" + envType, operator, "Draft updated");
         return ResponseEntity.ok(draft);
@@ -59,20 +63,26 @@ public class ConfigurationController {
     public ResponseEntity<ConfigurationDraftEntity> requestApproval(
             @PathVariable("projectKey") String projectKey,
             @PathVariable("envType") EnvironmentType envType,
-            @RequestHeader(name = "X-Operator", defaultValue = "operator") String operator) {
+            HttpServletRequest request) {
+        String operator = SessionUsers.currentUsername(request);
         ConfigurationDraftEntity draft = approvalService.requestApproval(projectKey, envType, operator);
         auditLogService.log("REQUEST_APPROVAL", "Draft", projectKey + ":" + envType, operator, "Requested approval for PROD");
         return ResponseEntity.ok(draft);
     }
 
     @PostMapping("/approve")
-    public ResponseEntity<ConfigurationDraftEntity> approve(
+    public ResponseEntity<?> approve(
             @PathVariable("projectKey") String projectKey,
             @PathVariable("envType") EnvironmentType envType,
-            @RequestHeader(name = "X-Operator", defaultValue = "approver") String approver) {
-        ConfigurationDraftEntity draft = approvalService.approve(projectKey, envType, approver);
-        auditLogService.log("APPROVE_DRAFT", "Draft", projectKey + ":" + envType, approver, "Approved configuration");
-        return ResponseEntity.ok(draft);
+            HttpServletRequest request) {
+        String approver = SessionUsers.currentUsername(request);
+        try {
+            ConfigurationDraftEntity draft = approvalService.approve(projectKey, envType, approver);
+            auditLogService.log("APPROVE_DRAFT", "Draft", projectKey + ":" + envType, approver, "Approved configuration");
+            return ResponseEntity.ok(draft);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
+        }
     }
 
     @PostMapping("/reject")
@@ -80,22 +90,28 @@ public class ConfigurationController {
             @PathVariable("projectKey") String projectKey,
             @PathVariable("envType") EnvironmentType envType,
             @RequestBody(required = false) Map<String, String> body,
-            @RequestHeader(name = "X-Operator", defaultValue = "approver") String approver) {
+            HttpServletRequest request) {
+        String approver = SessionUsers.currentUsername(request);
         String reason = body != null && body.get("reason") != null ? body.get("reason").trim() : "";
         if (reason.isEmpty()) {
             // 반려 사유는 작성자 피드백 + 감사 추적의 핵심 근거이므로 필수
             return ResponseEntity.badRequest().body(Map.of("message", "반려 사유를 입력해야 합니다."));
         }
-        ConfigurationDraftEntity draft = approvalService.reject(projectKey, envType, approver, reason);
-        auditLogService.log("REJECT_DRAFT", "Draft", projectKey + ":" + envType, approver, "Rejected: " + reason);
-        return ResponseEntity.ok(draft);
+        try {
+            ConfigurationDraftEntity draft = approvalService.reject(projectKey, envType, approver, reason);
+            auditLogService.log("REJECT_DRAFT", "Draft", projectKey + ":" + envType, approver, "Rejected: " + reason);
+            return ResponseEntity.ok(draft);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
+        }
     }
 
     @PostMapping("/publish")
     public ResponseEntity<ConfigurationSnapshotEntity> publish(
             @PathVariable("projectKey") String projectKey,
             @PathVariable("envType") EnvironmentType envType,
-            @RequestHeader(name = "X-Operator", defaultValue = "operator") String operator) {
+            HttpServletRequest request) {
+        String operator = SessionUsers.currentUsername(request);
         ConfigurationSnapshotEntity snapshot = publishService.publish(projectKey, envType, operator);
         auditLogService.log("PUBLISH_SNAPSHOT", "Snapshot", snapshot.getSnapshotId(), operator,
                 "Published version " + snapshot.getVersion());
@@ -107,7 +123,8 @@ public class ConfigurationController {
             @PathVariable("projectKey") String projectKey,
             @PathVariable("envType") EnvironmentType envType,
             @PathVariable("targetVersion") Long targetVersion,
-            @RequestHeader(name = "X-Operator", defaultValue = "operator") String operator) {
+            HttpServletRequest request) {
+        String operator = SessionUsers.currentUsername(request);
         ConfigurationSnapshotEntity snapshot = publishService.rollback(projectKey, envType, targetVersion, operator);
         auditLogService.log("ROLLBACK_SNAPSHOT", "Snapshot", snapshot.getSnapshotId(), operator,
                 "Rolled back to target version " + targetVersion + ", new version " + snapshot.getVersion());

@@ -15,6 +15,9 @@ import java.util.Optional;
 public interface BatchJobExecutionRepository extends JpaRepository<BatchJobExecutionEntity, Long> {
     Optional<BatchJobExecutionEntity> findByExecutionId(String executionId);
 
+    Optional<BatchJobExecutionEntity> findByExecutionIdAndProjectKeyAndEnvType(
+            String executionId, String projectKey, EnvironmentType envType);
+
     List<BatchJobExecutionEntity> findByProjectKeyAndEnvTypeOrderByStartedAtDesc(
             String projectKey, EnvironmentType envType, Pageable pageable);
 
@@ -23,6 +26,8 @@ public interface BatchJobExecutionRepository extends JpaRepository<BatchJobExecu
 
     Optional<BatchJobExecutionEntity> findTopByProjectKeyAndEnvTypeAndJobKeyOrderByStartedAtDesc(
             String projectKey, EnvironmentType envType, String jobKey);
+
+    boolean existsByProjectKeyAndStatus(String projectKey, BatchExecutionStatus status);
 
     List<BatchJobExecutionEntity> findByStatusAndStartedAtBefore(BatchExecutionStatus status, Instant cutoff);
 }

@@ -12,16 +12,12 @@ import {
 
 const API_BASE = '/api/v1';
 
+/** 실패(네트워크/비정상 응답)는 빈 목록과 구분되도록 예외를 던진다. */
 export async function fetchProjects(): Promise<Project[]> {
-  try {
-    const res = await fetch(`${API_BASE}/projects`);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : [];
-  } catch (e) {
-    console.error('Failed to fetch projects', e);
-    return [];
-  }
+  const res = await fetch(`${API_BASE}/projects`);
+  if (!res.ok) throw new Error(`프로젝트 목록 조회 실패 (${res.status})`);
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
 }
 
 export async function fetchDraft(projectKey: string, envType: EnvironmentType): Promise<DraftEntity | null> {
@@ -38,12 +34,10 @@ export async function fetchDraft(projectKey: string, envType: EnvironmentType): 
 export async function saveDraft(
   projectKey: string,
   envType: EnvironmentType,
-  snapshot: ConfigurationSnapshot,
-  operator = 'admin'
-): Promise<DraftEntity> {
+  snapshot: ConfigurationSnapshot): Promise<DraftEntity> {
   const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/draft`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Operator': operator },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(snapshot),
   });
   if (!res.ok) {
@@ -63,10 +57,9 @@ export async function validateDraft(projectKey: string, envType: EnvironmentType
   return res.json();
 }
 
-export async function requestApproval(projectKey: string, envType: EnvironmentType, operator = 'operator') {
+export async function requestApproval(projectKey: string, envType: EnvironmentType) {
   const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/request-approval`, {
     method: 'POST',
-    headers: { 'X-Operator': operator },
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: 'Request approval failed' }));
@@ -75,10 +68,9 @@ export async function requestApproval(projectKey: string, envType: EnvironmentTy
   return res.json();
 }
 
-export async function approveDraft(projectKey: string, envType: EnvironmentType, approver = 'approver1') {
+export async function approveDraft(projectKey: string, envType: EnvironmentType) {
   const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/approve`, {
     method: 'POST',
-    headers: { 'X-Operator': approver },
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: 'Approval failed' }));
@@ -87,10 +79,10 @@ export async function approveDraft(projectKey: string, envType: EnvironmentType,
   return res.json();
 }
 
-export async function rejectDraft(projectKey: string, envType: EnvironmentType, reason: string, approver = 'approver1') {
+export async function rejectDraft(projectKey: string, envType: EnvironmentType, reason: string) {
   const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/reject`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Operator': approver },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason }),
   });
   if (!res.ok) {
@@ -108,10 +100,9 @@ export async function fetchLatestSnapshot(projectKey: string, envType: Environme
   return res.json();
 }
 
-export async function publishSnapshot(projectKey: string, envType: EnvironmentType, operator = 'admin'): Promise<SnapshotEntity> {
+export async function publishSnapshot(projectKey: string, envType: EnvironmentType): Promise<SnapshotEntity> {
   const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/publish`, {
     method: 'POST',
-    headers: { 'X-Operator': operator },
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: 'Publish failed' }));
@@ -120,10 +111,9 @@ export async function publishSnapshot(projectKey: string, envType: EnvironmentTy
   return res.json();
 }
 
-export async function rollbackSnapshot(projectKey: string, envType: EnvironmentType, targetVersion: number, operator = 'admin'): Promise<SnapshotEntity> {
+export async function rollbackSnapshot(projectKey: string, envType: EnvironmentType, targetVersion: number): Promise<SnapshotEntity> {
   const res = await fetch(`${API_BASE}/configs/${projectKey}/${envType}/rollback/${targetVersion}`, {
     method: 'POST',
-    headers: { 'X-Operator': operator },
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: 'Rollback failed' }));
@@ -156,10 +146,10 @@ export async function fetchSecrets(projectKey: string, envType: EnvironmentType)
   }
 }
 
-export async function createSecret(projectKey: string, envType: EnvironmentType, secretKey: string, plainValue: string, operator = 'admin'): Promise<SecretItem> {
+export async function createSecret(projectKey: string, envType: EnvironmentType, secretKey: string, plainValue: string): Promise<SecretItem> {
   const res = await fetch(`${API_BASE}/secrets/${projectKey}/${envType}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Operator': operator },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ secretKey, plainValue }),
   });
   if (!res.ok) {
@@ -169,10 +159,9 @@ export async function createSecret(projectKey: string, envType: EnvironmentType,
   return res.json();
 }
 
-export async function deleteSecret(projectKey: string, envType: EnvironmentType, refId: string, operator = 'admin'): Promise<void> {
+export async function deleteSecret(projectKey: string, envType: EnvironmentType, refId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/secrets/${projectKey}/${envType}/${refId}`, {
     method: 'DELETE',
-    headers: { 'X-Operator': operator },
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: 'Delete secret failed' }));
@@ -233,7 +222,15 @@ export async function executeAgentTest(targetUrl: string, httpMethod: string, he
   return res.json();
 }
 
-import { AuthSessionUser, UserSummary, UserGroup, PageAccessLog } from '../types';
+import {
+  AuthSessionUser,
+  UserSummary,
+  PageAccessLog,
+  ProjectRole,
+  ProjectSummary,
+  DeletionPreview,
+  ProjectMember,
+} from '../types';
 
 export async function loginStep1(username: string, password: string) {
   const res = await fetch(`${API_BASE}/auth/login/step1`, {
@@ -275,6 +272,23 @@ export async function fetchSession(): Promise<AuthSessionUser | null> {
   }
 }
 
+export type SessionResult =
+  | { status: 'ok'; user: AuthSessionUser }
+  | { status: 'unauthorized' }
+  | { status: 'error' };
+
+/** 401만 'unauthorized'로 구분한다. 네트워크 오류/5xx 는 'error' (세션 상태 유지용). */
+export async function fetchSessionResult(): Promise<SessionResult> {
+  try {
+    const res = await fetch(`${API_BASE}/auth/session`, { credentials: 'include' });
+    if (res.status === 401) return { status: 'unauthorized' };
+    if (!res.ok) return { status: 'error' };
+    return { status: 'ok', user: await res.json() };
+  } catch (e) {
+    return { status: 'error' };
+  }
+}
+
 export async function logout(): Promise<void> {
   await fetch(`${API_BASE}/auth/logout`, {
     method: 'POST',
@@ -301,7 +315,13 @@ export async function fetchUsers(): Promise<UserSummary[]> {
   return res.json();
 }
 
-export async function createUser(data: { username: string; password: string; email: string; role: string; groupId: number }) {
+export async function createUser(data: {
+  username: string;
+  password: string;
+  email: string;
+  memberships: { projectKey: string; role: ProjectRole }[];
+  superAdmin?: boolean;
+}) {
   const res = await fetch(`${API_BASE}/auth/users`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -323,20 +343,6 @@ export async function unlockUser(userId: number) {
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: '잠금 해제 실패' }));
     throw new Error(err.message || '잠금 해제 실패');
-  }
-  return res.json();
-}
-
-export async function updateUserGroup(userId: number, groupId: number) {
-  const res = await fetch(`${API_BASE}/auth/users/${userId}/group`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
-    body: JSON.stringify({ groupId }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: '권한 그룹 변경 실패' }));
-    throw new Error(err.message || '권한 그룹 변경 실패');
   }
   return res.json();
 }
@@ -363,12 +369,6 @@ export async function resetUserPassword(userId: number, newPassword: string): Pr
     const err = await res.json().catch(() => ({ message: '비밀번호 재설정 실패' }));
     throw new Error(err.message || '비밀번호 재설정 실패');
   }
-}
-
-export async function fetchGroups(): Promise<UserGroup[]> {
-  const res = await fetch(`${API_BASE}/auth/groups`, { credentials: 'include' });
-  if (!res.ok) return [];
-  return res.json();
 }
 
 export async function fetchPageAccessLogs(page = 0, size = 30): Promise<PageAccessLog[]> {
@@ -514,4 +514,111 @@ export async function previewCron(cron: string) {
     return { valid: false, message: 'Cron 검증 API 오류', nextExecutionTimes: [] };
   }
   return res.json();
+}
+
+
+// ==================== Project RBAC / Admin APIs ====================
+
+/** HTTP 상태를 함께 전달하는 API 오류 (423/401 등 분기 처리용) */
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function jsonOrThrow<T>(res: Response, fallback: string): Promise<T> {
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, err.message || fallback);
+  }
+  return res.json();
+}
+
+const jsonInit = (method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  credentials: 'include',
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+export async function fetchAdminProjects(): Promise<ProjectSummary[]> {
+  const res = await fetch(`${API_BASE}/admin/projects`, { credentials: 'include' });
+  return jsonOrThrow(res, '프로젝트 목록 조회 실패');
+}
+
+export async function createProject(data: {
+  projectKey: string;
+  name: string;
+  description?: string;
+  initialOperatorUserId?: number | null;
+}): Promise<ProjectSummary> {
+  const res = await fetch(`${API_BASE}/admin/projects`, jsonInit('POST', data));
+  return jsonOrThrow(res, '프로젝트 등록 실패');
+}
+
+export async function updateProject(projectKey: string, data: { name: string; description?: string }): Promise<ProjectSummary> {
+  const res = await fetch(`${API_BASE}/admin/projects/${encodeURIComponent(projectKey)}`, jsonInit('PUT', data));
+  return jsonOrThrow(res, '프로젝트 수정 실패');
+}
+
+export async function archiveProject(projectKey: string): Promise<{ status: string }> {
+  const res = await fetch(`${API_BASE}/admin/projects/${encodeURIComponent(projectKey)}/archive`, jsonInit('POST'));
+  return jsonOrThrow(res, '프로젝트 보관 실패');
+}
+
+export async function restoreProject(projectKey: string): Promise<{ status: string }> {
+  const res = await fetch(`${API_BASE}/admin/projects/${encodeURIComponent(projectKey)}/restore`, jsonInit('POST'));
+  return jsonOrThrow(res, '프로젝트 복구 실패');
+}
+
+export async function fetchDeletionPreview(projectKey: string): Promise<DeletionPreview> {
+  const res = await fetch(`${API_BASE}/admin/projects/${encodeURIComponent(projectKey)}/deletion-preview`, {
+    credentials: 'include',
+  });
+  return jsonOrThrow(res, '삭제 미리보기 조회 실패');
+}
+
+/** 영구 삭제. 409: 사전조건/OTP 불일치, 423: OTP 5회 실패(세션 무효화), 401: 세션 만료 */
+export async function deleteProjectPermanently(
+  projectKey: string,
+  confirmProjectKey: string,
+  otpCode: string
+): Promise<{ deleted: Record<string, number> }> {
+  const res = await fetch(
+    `${API_BASE}/admin/projects/${encodeURIComponent(projectKey)}`,
+    jsonInit('DELETE', { confirmProjectKey, otpCode })
+  );
+  return jsonOrThrow(res, '프로젝트 영구 삭제 실패');
+}
+
+export async function fetchProjectMembers(projectKey: string): Promise<ProjectMember[]> {
+  const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectKey)}/members`, { credentials: 'include' });
+  return jsonOrThrow(res, '멤버 목록 조회 실패');
+}
+
+/** 신규 멤버 추가 (정확한 username). 404: 대상 사용자를 찾을 수 없음, 409: 이미 멤버 */
+export async function addProjectMember(projectKey: string, username: string, role: ProjectRole): Promise<ProjectMember> {
+  const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectKey)}/members`, jsonInit('POST', { username, role }));
+  return jsonOrThrow(res, '멤버 추가 실패');
+}
+
+/** 기존 멤버의 역할 변경 */
+export async function changeProjectMemberRole(projectKey: string, userId: number, role: ProjectRole): Promise<ProjectMember> {
+  const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectKey)}/members/${userId}`, jsonInit('PUT', { role }));
+  return jsonOrThrow(res, '역할 변경 실패');
+}
+
+export async function revokeProjectMember(projectKey: string, userId: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectKey)}/members/${userId}`, jsonInit('DELETE'));
+  await jsonOrThrow(res, '멤버 회수 실패');
+}
+
+export async function lookupUser(projectKey: string, username: string): Promise<{ id: number; username: string }> {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectKey)}/members/lookup?username=${encodeURIComponent(username)}`,
+    { credentials: 'include' }
+  );
+  return jsonOrThrow(res, '사용자를 찾을 수 없습니다.');
 }
