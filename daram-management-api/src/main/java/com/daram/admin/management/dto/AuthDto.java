@@ -1,6 +1,7 @@
 package com.daram.admin.management.dto;
 
 import com.daram.admin.common.enums.RoleType;
+import com.daram.admin.management.domain.ProjectRole;
 import com.daram.admin.management.domain.UserStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -9,6 +10,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 public class AuthDto {
 
@@ -52,6 +54,8 @@ public class AuthDto {
         private String groupCode;
         private String groupName;
         private List<MenuPermissionDto> allowedMenus;
+        /** 프로젝트별 역할 (ACTIVE 프로젝트만). SUPER_ADMIN은 빈 맵 — role 로 전체 권한을 판단한다. */
+        private Map<String, ProjectRole> projectRoles;
         private Instant lastLoginAt;
     }
 
@@ -88,6 +92,8 @@ public class AuthDto {
         private String groupName;
         private Boolean otpEnabled;
         private Instant createdAt;
+        /** 조회자가 볼 수 있는 프로젝트의 역할만 포함 (운영자: 자기 운영 프로젝트로 제한). */
+        private Map<String, ProjectRole> projectRoles;
     }
 
     @Data
@@ -97,15 +103,18 @@ public class AuthDto {
         private String username;
         private String password;
         private String email;
-        private RoleType role;
-        private Long groupId;
+        /** 프로젝트 멤버십. 비 SUPER_ADMIN 요청자는 1개 이상 필수이며 모두 본인이 OPERATOR인 프로젝트여야 한다. */
+        private List<MembershipRequest> memberships;
+        /** 최고관리자 계정 생성 (SUPER_ADMIN 요청자만 허용, 멤버십 없이). */
+        private boolean superAdmin;
     }
 
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class UpdateUserGroupRequest {
-        private Long groupId;
+    public static class MembershipRequest {
+        private String projectKey;
+        private ProjectRole role;
     }
 
     @Data

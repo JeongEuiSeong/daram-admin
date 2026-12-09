@@ -68,15 +68,11 @@ public class AuthController {
      * 현재 로그인 세션 확인
      */
     @GetMapping("/session")
-    public ResponseEntity<?> getCurrentSession(HttpSession session) {
-        if (session == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
-        AuthDto.LoginSuccessResponse user = (AuthDto.LoginSuccessResponse) session.getAttribute(AuthService.SESSION_USER_KEY);
-        if (user == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
-        return ResponseEntity.ok(user);
+    public ResponseEntity<?> getCurrentSession(HttpServletRequest httpRequest) {
+        // 매 호출 DB 기준으로 메뉴·projectRoles 재계산 (승격·강등 즉시 반영) + 세션 값 갱신
+        return authService.refreshSessionUser(httpRequest.getSession(false))
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
     }
 
     /**
@@ -126,15 +122,20 @@ public class AuthController {
     }
 
     /**
-     * 사용자 목록 조회
+     * 사용자 목록 조회: SUPER_ADMIN 전체, 운영자는 자기 운영 프로젝트 사용자만, 그 외 403
      */
     @GetMapping("/users")
-    public ResponseEntity<List<AuthDto.UserSummaryDto>> listUsers() {
-        return ResponseEntity.ok(authService.listUsers());
+    public ResponseEntity<?> listUsers(HttpSession session) {
+        AuthDto.LoginSuccessResponse operator = getOperator(session);
+        try {
+            return ResponseEntity.ok(authService.listUsers(operator.getUsername()));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
+        }
     }
 
     /**
-     * 신규 사용자 등록 (비밀번호 복잡도 검증)
+     * 신규 사용자 등록 (비밀번호 복잡도 검증 + 프로젝트 멤버십 동시 부여)
      */
     @PostMapping("/users")
     public ResponseEntity<?> createUser(@RequestBody AuthDto.CreateUserRequest request, HttpSession session) {
@@ -146,24 +147,8 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
-        }
-    }
-
-    /**
-     * 사용자 권한 그룹 변경
-     */
-    @PutMapping("/users/{userId}/group")
-    public ResponseEntity<?> updateUserGroup(@PathVariable("userId") Long userId,
-                                             @RequestBody AuthDto.UpdateUserGroupRequest request,
-                                             HttpSession session) {
-        AuthDto.LoginSuccessResponse operator = getOperator(session);
-        try {
-            authService.updateUserGroup(userId, request.getGroupId(), operator.getUsername());
-            return ResponseEntity.ok(Map.of("success", true, "message", "사용자 권한 그룹이 변경되었습니다."));
-        } catch (SecurityException e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
         }
     }
 
