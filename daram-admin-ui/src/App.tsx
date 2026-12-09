@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AuthSessionUser, EnvironmentType, Project } from './types';
-import { fetchProjects, fetchSession, logout, logPageAccess } from './api/client';
+import { fetchProjects, fetchSession, fetchSessionResult, logout, logPageAccess } from './api/client';
 import { NavTab, Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { LoginPage } from './pages/LoginPage';
@@ -81,19 +81,22 @@ export const App: React.FC = () => {
     }
   }, [currentUser?.userId]);
 
+  // 세션 재조회: 명시적 401만 로그아웃, 일시적 오류(네트워크/5xx)는 현재 상태 유지
+  const refreshSession = () =>
+    fetchSessionResult().then((r) => {
+      if (r.status === 'ok') {
+        setCurrentUser(r.user);
+        loadProjects();
+      } else if (r.status === 'unauthorized') {
+        setCurrentUser(null);
+      }
+    });
+
   // 화면 전환 시 금융권 화면 접근 감사로그(Page Access Log) 자동 전송 + 세션(프로젝트 역할/메뉴) 재조회
   const handleSelectTab = (tab: NavTab) => {
     setCurrentTab(tab);
     logPageAccess(MENU_CODE_MAP[tab] || 'UNKNOWN', `/${tab}`);
-    fetchSession().then((user) => {
-      if (user) {
-        setCurrentUser(user);
-        loadProjects();
-      } else {
-        // 세션 만료/비활성화(401) -> 로그인 화면
-        setCurrentUser(null);
-      }
-    });
+    refreshSession();
   };
 
   const { role: projectRole, canWrite: projectCanWrite } = useProjectRole(currentUser, selectedProject);
@@ -277,7 +280,12 @@ export const App: React.FC = () => {
 
       {/* 15분 세션 유휴 타임아웃 경고 및 자동 로그아웃 모달 */}
       <SessionTimeoutModal
-        onExtendSession={() => fetchSession().then(setCurrentUser)}
+        onExtendSession={() =>
+          fetchSessionResult().then((r) => {
+            if (r.status === 'ok') setCurrentUser(r.user);
+            else if (r.status === 'unauthorized') setCurrentUser(null);
+          })
+        }
         onLogout={handleLogout}
       />
     </div>

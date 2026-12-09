@@ -276,6 +276,23 @@ export async function fetchSession(): Promise<AuthSessionUser | null> {
   }
 }
 
+export type SessionResult =
+  | { status: 'ok'; user: AuthSessionUser }
+  | { status: 'unauthorized' }
+  | { status: 'error' };
+
+/** 401만 'unauthorized'로 구분한다. 네트워크 오류/5xx 는 'error' (세션 상태 유지용). */
+export async function fetchSessionResult(): Promise<SessionResult> {
+  try {
+    const res = await fetch(`${API_BASE}/auth/session`, { credentials: 'include' });
+    if (res.status === 401) return { status: 'unauthorized' };
+    if (!res.ok) return { status: 'error' };
+    return { status: 'ok', user: await res.json() };
+  } catch (e) {
+    return { status: 'error' };
+  }
+}
+
 export async function logout(): Promise<void> {
   await fetch(`${API_BASE}/auth/logout`, {
     method: 'POST',
