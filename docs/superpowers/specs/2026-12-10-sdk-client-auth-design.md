@@ -49,7 +49,7 @@
 
 ## 4. 결정 사항
 
-### 4.1 데이터 모델 (Flyway V7)
+### 4.1 데이터 모델 (Flyway V8)
 
 ```
 sdk_clients
@@ -146,7 +146,7 @@ API는 SUPER_ADMIN 전용이며 `/api/v1/admin/**` 아래라 기존 인터셉터
 
 ## 5. 전환 절차 (운영)
 
-1. management-api를 PERMISSIVE로 배포한다(V7 적용).
+1. management-api를 PERMISSIVE로 배포한다(V8 적용).
 2. SUPER_ADMIN이 클라이언트 4개를 등록한다: `ysg/DEV/ysg-batch`, `ysg/DEV/ysg-batch-households`, `ysg/DEV/ysg-batch-station-price`, `sample-service/DEV/sample-receiver-service`. 현재 운영 배포(`application-k8s.yml`)는 모두 DEV이며, PROD 클라이언트는 PROD 배포가 생길 때 등록한다.
 3. 각 서비스에 k8s Secret `DARAM_SDK_CLIENT_KEY`를 넣고, 새 SDK 버전으로 재배포한다. 키 값은 사용자가 직접 넣는다.
 4. 관리 화면에서 "키 없는 요청" 수가 24시간 동안 0인지 확인한다.
@@ -183,6 +183,6 @@ API는 SUPER_ADMIN 전용이며 `/api/v1/admin/**` 아래라 기존 인터셉터
 ## 9. 문서
 
 - PORTFOLIO.md: 기능 목록, 심층 분석(4요소), ADR(API 키 vs ServiceAccount vs mTLS, SHA-256 vs bcrypt), QA.
-- docs/02: V7, SDK 인증 흐름.
+- docs/02: V7·V8, SDK 인증 흐름.
 - docs/03: 서비스에 키를 넣는 방법.
 - PORTFOLIO 3.2.1의 "SDK 경로 미인증" 단서를 제거한다.

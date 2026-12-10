@@ -11,7 +11,7 @@
 ## 2. 빌드 및 전체 테스트 실행
 
 ```bash
-# 1. 플랫폼 핵심 4개 모듈 클린 빌드 + 단위/통합 테스트 (136개 테스트 전원 실행)
+# 1. 플랫폼 핵심 4개 모듈 클린 빌드 + 단위/통합 테스트 (215개 테스트 전원 실행)
 ./mvnw clean install
 
 # 2. 샘플 비즈니스/배치 서비스 패키징 (~/.m2 에 install된 SDK 사용)
@@ -33,7 +33,7 @@ npm run build --prefix daram-admin-ui
 ```bash
 java -Dserver.port=8080 -jar daram-management-api/target/daram-management-api-1.0.0-SNAPSHOT.jar
 ```
-- 기동 시 Flyway `V1` ~ `V3`가 자동 적용되며 `./data/daramdb.mv.db`에 영구 저장됩니다.
+- 기동 시 Flyway `V1` ~ `V8`이 자동 적용되며 `./data/daramdb.mv.db`에 영구 저장됩니다.
 - 헬스체크: `curl http://localhost:8080/actuator/health` $\rightarrow$ `{"status":"UP"}`
 
 ### 2) Sample Business & Batch Service (`:8081`) 기동
@@ -100,6 +100,7 @@ daram:
       command-poll-interval-ms: 3000
       lock-ttl-seconds: 300
       heartbeat-interval-ms: 60000 # 실행 중 락 TTL 연장 + 진행률 보고 주기 (lock-ttl 보다 충분히 짧게)
+    client-key: ${DARAM_SDK_CLIENT_KEY:}  # 관리 콘솔에서 발급받은 서비스별 키 (5.4 참고)
 ```
 
 ### 5.2. 분산 멱등성 + Saga + Outbox 사용 예
@@ -147,9 +148,52 @@ public class SettlementBatchJob {
 }
 ```
 
+### 5.4. 서비스에 SDK 클라이언트 키 넣기
+
+Management API는 SDK 경로(`/api/v1/sync/**`, `/api/v1/telemetry/**`)를 서비스별 API 키로 인증하고, 키가 속한 프로젝트·환경 밖의 데이터 접근을 막습니다. 키는 서비스(클라이언트) 단위로 발급합니다. 예: `ysg` / `DEV` / `ysg-batch-households`.
+
+1. `admin`(`SUPER_ADMIN`)으로 로그인해 **프로젝트 관리 $\rightarrow$ 해당 프로젝트 $\rightarrow$ SDK 클라이언트**에서 환경과 클라이언트 이름(소문자·숫자·`-`, 3~48자)을 입력해 등록합니다.
+2. 발급 모달에 키가 **한 번만** 표시됩니다. 안전한 곳에 옮긴 뒤 "저장했습니다"를 체크해야 모달이 닫히며, 닫으면 다시 볼 수 없습니다(분실 시 교체로 재발급). 서버에는 해시만 저장됩니다.
+3. 서비스 쪽에는 환경 변수 `DARAM_SDK_CLIENT_KEY`(또는 `daram.sdk.client-key`)로 주입합니다. 쿠버네티스에서는 Secret에 담아 참조합니다. 키는 저장소·로그에 남기지 말고 값은 직접 입력하세요.
+
+```yaml
+# 키 값은 직접 채워 넣습니다. 아래는 형식 예시일 뿐입니다.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ysg-batch-households-sdk
+  namespace: lab
+type: Opaque
+stringData:
+  DARAM_SDK_CLIENT_KEY: "<발급받은-키>"
+---
+# Deployment 컨테이너 설정 일부
+env:
+  - name: DARAM_SDK_CLIENT_KEY
+    valueFrom:
+      secretKeyRef:
+        name: ysg-batch-households-sdk
+        key: DARAM_SDK_CLIENT_KEY
+```
+
+- **교체:** 패널의 "교체"에서 유예 시간(1~168시간, 기본 24)을 정하면 새 키가 발급되고, 유예 동안은 이전 키도 유효합니다. 그 안에 서비스의 Secret을 새 키로 바꿔 재배포하세요.
+- **폐기:** 유출이 의심되면 즉시 폐기합니다(이전 키는 바로 401). 폐기는 여러 번 호출해도 안전합니다.
+- **증상:** 서비스 로그에 키 관련 ERROR가 반복되면 키·환경(`env-type`)·프로젝트 키(`project-key`)가 발급 범위와 일치하는지 확인합니다. `401 SDK_AUTH_INVALID`는 잘못된·폐기·만료 키, `403 SDK_SCOPE_MISMATCH`는 키의 프로젝트·환경과 요청 값 불일치입니다. 스냅샷은 로컬 캐시로 계속 동작하지만, 인증이 거부된 텔레메트리 배치는 재전송 없이 폐기됩니다.
+
+### 5.5. PERMISSIVE $\rightarrow$ ENFORCE 전환 절차
+
+관리 서버의 `daram.sdk-auth.mode`(환경 변수로는 `DARAM_SDKAUTH_MODE`) 기본값은 `PERMISSIVE`입니다. 키 없는 요청은 통과시키되 경고 로그와 집계를 남기므로, 운영 중인 서비스를 끊지 않고 다음 순서로 전환합니다.
+
+1. Management API를 `PERMISSIVE`로 배포합니다(Flyway V8 적용). 키를 보낸 요청은 이 모드에서도 엄격히 검증됩니다.
+2. `SUPER_ADMIN`이 서비스별 클라이언트를 등록합니다. 현재 운영 배포는 모두 DEV이므로 `ysg/DEV/ysg-batch`, `ysg/DEV/ysg-batch-households`, `ysg/DEV/ysg-batch-station-price`, `sample-service/DEV/sample-receiver-service` 4개입니다. PROD 클라이언트는 PROD 배포가 생길 때 등록합니다.
+3. 각 서비스의 Secret에 `DARAM_SDK_CLIENT_KEY`를 넣고 새 SDK 버전으로 재배포합니다.
+4. 같은 패널의 "최근 24시간 키 없는 요청" 표가 24시간 동안 비어 있는지 확인합니다. 남아 있으면 해당 프로젝트·환경·인스턴스의 서비스에 키가 빠진 것입니다.
+5. `daram.sdk-auth.mode=ENFORCE`로 바꿔 재배포합니다. 모드는 설정과 재배포로만 바꾸며 런타임 토글은 없습니다.
+6. 키 없는 요청, 잘못된 키(401)가 더 이상 통과하지 않는지 확인합니다. 전환 전 SDK 경로가 열려 있던 기간에 시크릿 refId가 노출됐을 가능성이 있으므로, 운영 시크릿 값 교체 여부를 검토합니다(교체는 운영자가 판단).
+
 ---
 
 ## 6. 로컬 개발 DB(`H2`) 관련 팁
 - DB 파일 위치: `./data/daramdb.mv.db` (`.gitignore` 대상)
-- 초기 상태로 완전히 리셋하고 싶다면 `8080` 프로세스를 중지한 뒤 `./data/daramdb*` 파일을 삭제하고 다시 기동하면 Flyway `V1~V3`와 `DataInitializer`가 깨끗하게 재실행됩니다.
+- 초기 상태로 완전히 리셋하고 싶다면 `8080` 프로세스를 중지한 뒤 `./data/daramdb*` 파일을 삭제하고 다시 기동하면 Flyway `V1~V8`과 `DataInitializer`가 깨끗하게 재실행됩니다.
 - **참고:** `admin` 계정의 비밀번호가 5회 실패로 잠기고 다른 `SUPER_ADMIN` 계정이 없을 때는, 로컬 H2 DB를 리셋하거나 H2 `AUTO_SERVER=TRUE` 연결로 `users` 테이블의 `status='ACTIVE', failed_login_attempts=0` 복구가 필요합니다.
