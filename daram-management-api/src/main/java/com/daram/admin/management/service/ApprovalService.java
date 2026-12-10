@@ -31,7 +31,7 @@ public class ApprovalService {
         }
 
         draft.setStatus(DraftStatus.PENDING_APPROVAL);
-        draft.setCreatedBy(requester);
+        draft.setRequestedBy(requester);
         return draftRepository.save(draft);
     }
 
@@ -56,6 +56,10 @@ public class ApprovalService {
         ConfigurationDraftEntity draft = draftRepository.findByProjectKeyAndEnvType(projectKey, envType)
                 .orElseThrow(() -> new IllegalArgumentException("Draft not found for " + projectKey + " / " + envType));
 
+        if (draft.getStatus() != DraftStatus.PENDING_APPROVAL) {
+            throw new IllegalStateException("Draft is not in PENDING_APPROVAL status. Current: " + draft.getStatus());
+        }
+
         assertCanDecide(draft, projectKey, approver);
 
         draft.setStatus(DraftStatus.REJECTED);
@@ -65,12 +69,12 @@ public class ApprovalService {
     }
 
     /**
-     * 승인/반려 자격: (1) 요청자 본인은 SUPER_ADMIN 포함 예외 없이 금지(PRD 5.3 & 13.2),
+     * 승인/반려 자격: (1) 작성자·요청자 본인은 SUPER_ADMIN 포함 예외 없이 금지(PRD 5.3 & 13.2),
      * (2) SUPER_ADMIN 또는 해당 프로젝트(ACTIVE)의 OPERATOR만 허용. 서버 측 2차 방어선.
      */
     private void assertCanDecide(ConfigurationDraftEntity draft, String projectKey, String approver) {
-        if (draft.getCreatedBy() != null && draft.getCreatedBy().equalsIgnoreCase(approver)) {
-            throw new SecurityException("Self-approval is forbidden! Approver must be different from draft author.");
+        if (approver.equalsIgnoreCase(draft.getCreatedBy()) || approver.equalsIgnoreCase(draft.getRequestedBy())) {
+            throw new SecurityException("Self-approval is forbidden! Approver must be different from draft author and requester.");
         }
         UserEntity user = userRepository.findByUsername(approver)
                 .orElseThrow(() -> new SecurityException("승인 권한이 없습니다: 알 수 없는 사용자"));

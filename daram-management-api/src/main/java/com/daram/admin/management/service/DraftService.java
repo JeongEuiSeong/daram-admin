@@ -46,6 +46,7 @@ public class DraftService {
             draft.setContentJson(json);
             draft.setStatus(DraftStatus.DRAFT);
             draft.setCreatedBy(operator);
+            draft.setRequestedBy(null);
             draft.setApprovedBy(null);
             draft.setValidationError(null);
             draft.setUpdatedAt(Instant.now());

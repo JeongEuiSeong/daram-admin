@@ -122,4 +122,74 @@ class ApprovalServiceRoleTest {
         assertThatThrownBy(() -> approvalService.approve(KEY, ENV, "sock-viewer")).isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> approvalService.reject(KEY, ENV, "sock-viewer", "r")).isInstanceOf(SecurityException.class);
     }
+
+    private ConfigurationSnapshot snapshot() {
+        return ConfigurationSnapshot.builder()
+                .externalSystems(List.of(ExternalSystemModel.builder()
+                        .systemId("s1").baseUrl("https://example.com").build()))
+                .build();
+    }
+
+    /** author가 저장·검증하고 requester가 승인 요청한 상태로 만든다. */
+    private void authoredBy(String author, String requester) {
+        draftService.saveOrUpdateDraft(KEY, ENV, snapshot(), author);
+        draftService.validateDraft(KEY, ENV);
+        approvalService.requestApproval(KEY, ENV, requester);
+    }
+
+    @Test
+    @DisplayName("4-eyes: 승인 요청은 작성자를 유지하고 요청자를 별도로 기록한다")
+    void requestApprovalKeepsAuthor() {
+        addMember("op1", ProjectRole.OPERATOR, "admin");
+        addMember("op2", ProjectRole.OPERATOR, "admin");
+        authoredBy("op1", "op2");
+        var draft = draftService.getDraft(KEY, ENV);
+        assertThat(draft.getCreatedBy()).isEqualTo("op1");
+        assertThat(draft.getRequestedBy()).isEqualTo("op2");
+    }
+
+    @Test
+    @DisplayName("4-eyes: 작성자는 다른 사람이 요청해도 승인할 수 없다")
+    void authorCannotApproveAfterOtherRequested() {
+        addMember("op1", ProjectRole.OPERATOR, "admin");
+        addMember("op2", ProjectRole.OPERATOR, "admin");
+        authoredBy("op1", "op2");
+        assertThatThrownBy(() -> approvalService.approve(KEY, ENV, "op1")).isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    @DisplayName("4-eyes: 요청자는 승인할 수 없고 제3의 OPERATOR는 승인할 수 있다")
+    void requesterCannotApprove() {
+        addMember("op1", ProjectRole.OPERATOR, "admin");
+        addMember("op2", ProjectRole.OPERATOR, "admin");
+        addMember("op3", ProjectRole.OPERATOR, "admin");
+        authoredBy("op1", "op2");
+        assertThatThrownBy(() -> approvalService.approve(KEY, ENV, "op2")).isInstanceOf(SecurityException.class);
+        assertThat(approvalService.approve(KEY, ENV, "op3").getStatus()).isEqualTo(DraftStatus.APPROVED);
+    }
+
+    @Test
+    @DisplayName("4-eyes: SUPER_ADMIN이 작성자여도 본인 작성 건은 승인할 수 없다")
+    void superAdminAuthorCannotApprove() {
+        addMember("op1", ProjectRole.OPERATOR, "admin");
+        authoredBy("admin", "op1");
+        assertThatThrownBy(() -> approvalService.approve(KEY, ENV, "admin")).isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    @DisplayName("반려는 PENDING_APPROVAL 상태에서만 가능하다")
+    void rejectRequiresPending() {
+        draftService.saveOrUpdateDraft(KEY, ENV, snapshot(), "operator1");
+        draftService.validateDraft(KEY, ENV);
+        assertThatThrownBy(() -> approvalService.reject(KEY, ENV, "admin", "r")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("재저장하면 요청자가 초기화되고 DRAFT로 돌아간다")
+    void resaveClearsRequestedBy() {
+        draftService.saveOrUpdateDraft(KEY, ENV, snapshot(), "operator1");
+        var draft = draftService.getDraft(KEY, ENV);
+        assertThat(draft.getRequestedBy()).isNull();
+        assertThat(draft.getStatus()).isEqualTo(DraftStatus.DRAFT);
+    }
 }

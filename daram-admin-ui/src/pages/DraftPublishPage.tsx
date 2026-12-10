@@ -52,7 +52,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
   }, [projectKey, envType]);
 
   // 요청자(작성자) 본인은 승인/반려할 수 없다 (4-eyes 원칙)
-  const isRequester = !!draft && draft.createdBy === currentUsername;
+  const isRequester = !!draft && (draft.createdBy === currentUsername || draft.requestedBy === currentUsername);
 
   const handleValidate = async () => {
     setActionMsg(null);
@@ -181,6 +181,11 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
               <span className="text-xs text-slate-400 font-mono">
                 작성자: <b className="text-slate-700">{draft.createdBy}</b>
               </span>
+              {draft.requestedBy && (
+                <span className="text-xs text-slate-400 font-mono">
+                  요청자: <b className="text-slate-700">{draft.requestedBy}</b>
+                </span>
+              )}
               {draft.approvedBy && (
                 <span className="text-xs text-slate-400 font-mono">
                   승인자: <b className="text-slate-700">{draft.approvedBy}</b>
@@ -214,7 +219,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
                     <button
                       onClick={handleApprove}
                       disabled={isRequester}
-                      title={isRequester ? '요청자 본인은 승인할 수 없습니다' : undefined}
+                      title={isRequester ? '작성자 또는 승인 요청자는 승인·반려할 수 없습니다' : undefined}
                       className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
                     >
                       <Check size={14} />
@@ -223,7 +228,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
                     <button
                       onClick={() => setRejecting(true)}
                       disabled={rejecting || isRequester}
-                      title={isRequester ? '요청자 본인은 반려할 수 없습니다' : undefined}
+                      title={isRequester ? '작성자 또는 승인 요청자는 승인·반려할 수 없습니다' : undefined}
                       className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
                     >
                       <X size={14} />
@@ -250,7 +255,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
 
           {canWrite && isRequester && draft.status === 'PENDING_APPROVAL' && envType === 'PROD' && (
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              요청자 본인은 승인할 수 없습니다. 같은 프로젝트의 다른 운영자 또는 최고관리자가 승인/반려해야 합니다.
+              작성자 또는 승인 요청자는 승인·반려할 수 없습니다. 같은 프로젝트의 다른 운영자 또는 최고관리자가 승인/반려해야 합니다.
             </p>
           )}
 

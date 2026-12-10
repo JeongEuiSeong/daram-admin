@@ -41,6 +41,9 @@ public class ConfigurationDraftEntity {
     @Column(name = "created_by", nullable = false, length = 64)
     private String createdBy;
 
+    @Column(name = "requested_by", length = 64)
+    private String requestedBy;
+
     @Column(name = "approved_by", length = 64)
     private String approvedBy;
 

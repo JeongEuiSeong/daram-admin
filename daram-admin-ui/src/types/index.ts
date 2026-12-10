@@ -104,6 +104,7 @@ export interface DraftEntity {
   contentJson: string;
   version: number;
   createdBy: string;
+  requestedBy?: string | null;
   approvedBy?: string;
   validationError?: string;
   updatedAt: string;
