@@ -84,7 +84,7 @@ SDK 소비 서비스(ysg-batch, ysg-api)의 설정이 세 곳에 기준 없이 �
 ## 6. 클라이언트 이전
 
 - **ysg-batch / ysg-api**
-  - gitops Deployment env에 `DARAM_SDK_ENV_TYPE=DEV`, `DARAM_MANAGEMENT_URL=http://daram-management-api:8080` 추가. `application-k8s.yml`의 하드코딩 제거. `application.yml`의 로컬 기본값은 유지(로컬은 검사 대상 아님).
+  - gitops Deployment env에 `DARAM_SDK_ENV_TYPE=DEV`, `DARAM_SDK_MANAGEMENT_URL=http://daram-management-api:8080` 추가. `application-k8s.yml`의 하드코딩 제거. `application.yml`의 로컬 기본값은 유지(로컬은 검사 대상 아님).
   - 정책 읽기를 카탈로그 선언으로 이전(ysg 14개 키 전부). `ysg.batch.default-*`, `mode-policy-key` 등 yml 항목과 `ApiPolicies.DEFAULT_*` 상수·`BoundedPolicy` 제거.
   - 새 SDK로 재빌드·배포 후 기동 요약 로그 확인, 이상 없으면 `daram.sdk.config-boundary.mode=STRICT`(gitops env).
 - **sample-receiver-service**: `rate_limit_tps` 선언 이전(로컬 전용 데모라 배포 env 변경 없음).
@@ -99,14 +99,14 @@ SDK 소비 서비스(ysg-batch, ysg-api)의 설정이 세 곳에 기준 없이 �
 ## 8. 빌더 검토 반영 결정 (작성자 판단)
 
 1. **플레이스홀더 판정:** 원문이 classpath yml이어도 값이 `${ENV:default}` 플레이스홀더이고 참조 env/시스템 프로퍼티가 실제로 존재해 그 값으로 해석됐으면 **통과**. 플레이스홀더의 기본값(`:` 뒤)이 쓰였거나 리터럴이면 **위반**. 따라서 로컬 기본값은 `application.yml`의 플레이스홀더 기본값으로 유지한다(로컬은 검사 대상 아님).
-2. **환경 변수 이름:** relaxed binding상 `DARAM_SDK_ENV_TYPE`은 `daram.sdk.env-type`에 바인딩되지 않으므로(`env.type`이 됨), 소비 서비스 `application.yml`은 `env-type: ${DARAM_SDK_ENV_TYPE:DEV}`, `management-url: ${DARAM_MANAGEMENT_URL:http://localhost:8080}`, `client-key: ${DARAM_SDK_CLIENT_KEY:}` 형태로 명시 참조한다. 문서에 이 세 변수 이름을 표준으로 기재한다.
+2. **환경 변수 이름(정정):** Spring relaxed binding은 `daram.sdk.env-type`에 대해 `DARAM_SDK_ENVTYPE`과 `DARAM_SDK_ENV_TYPE`을 모두 받는다(운영 중인 ysg-batch가 yml 참조 없이 `DARAM_SDK_CLIENT_KEY`로 키를 받고 있는 것이 근거). 따라서 표준 변수는 `DARAM_SDK_ENV_TYPE`, `DARAM_SDK_MANAGEMENT_URL`, `DARAM_SDK_CLIENT_KEY`, `DARAM_SDK_CONFIG_BOUNDARY_MODE`이고, 소비 서비스 `application.yml`은 로컬 기본값을 리터럴로 두면 된다(env가 우선). 기존 `${DARAM_MANAGEMENT_URL:...}` 형태 참조는 1항 규칙으로 판정하되, 이전 시 표준 이름으로 바꾼다.
 3. **값 해석 순서:** 스냅샷 `currentValue` → 스냅샷 `defaultValue`(둘 다 다람이 준 값) → 코드 선언 기본값. `policiesUsingFallback`은 **코드 기본값을 쓴 경우**만(키 없음, 두 값 모두 null, 변환·검증 실패). 검증 실패는 별도 WARN에 사유를 남긴다.
 4. **14개 키 목록:** 기준은 "현재 다람 스냅샷(ysg/DEV v9 이후) ∩ 코드에서 읽는 키". 이전 시 기존 코드·yml 기본값과 범위를 **그대로 보존**한다(동작 불변 리팩터링). 목록 표는 구현 계획에서 코드 조사로 확정한다.
 5. **JSON 타입:** `DaramPolicy.ofJson(key, Class<T>, default)`도 지원한다(소비 서비스는 현재 미사용이지만 기존 `getJson` 대체 경로 필요).
 6. **ysg-api CORS 기본값:** 운영 도메인 목록 기본값은 유지한다(코드 한 곳이면 원칙 충족, 제한적 목록이라 안전). 요청 경로 호출을 고려해 `get()`은 스냅샷 버전별로 변환 결과를 캐시한다.
 7. **Actuator:** §9 결정에 따라 HealthIndicator를 만들지 않으므로 SDK에 actuator 의존성을 추가하지 않는다.
 8. **검사 시점:** 애플리케이션 컨텍스트 준비 후(Environment·Origin 조회 가능 시점) SDK 자동 구성 빈 초기화에서 1회. STRICT 실패는 기동 예외.
-9. **gitops 순서·위치:** `DARAM_SDK_ENV_TYPE`·`DARAM_MANAGEMENT_URL`은 환경별 값이므로 **overlay(lab)** 에 둔다. 순서: (1) overlay에 env 추가(구 이미지에도 무해) → (2) 새 SDK·정리된 yml로 이미지 재빌드·태그 갱신 → (3) 기동 요약 로그 확인 → (4) overlay에 `DARAM_SDK_CONFIG_BOUNDARY_MODE=STRICT`(yml에 `${...:WARN}` 참조).
+9. **gitops 순서·위치:** `DARAM_SDK_ENV_TYPE`·`DARAM_SDK_MANAGEMENT_URL`은 환경별 값이므로 **overlay(lab)** 에 둔다. 순서: (1) overlay에 env 추가(구 이미지에도 무해) → (2) 새 SDK·정리된 yml로 이미지 재빌드·태그 갱신 → (3) 기동 요약 로그 확인 → (4) overlay의 `DARAM_SDK_CONFIG_BOUNDARY_MODE`를 `STRICT`로.
 
 ## 9. 사용자 결정
 - **health 상세 노출 범위 → 1번 "로그로만"** (2026-12-11). 외부 공개 가능성이 있는 `/actuator/health`에 정책 키·설정 출처를 싣지 않는다. 내부 전용 포트안·현 경로 노출안은 채택하지 않음.
