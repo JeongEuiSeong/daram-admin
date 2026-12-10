@@ -2,6 +2,7 @@ package com.daram.admin.sdk.config;
 
 import com.daram.admin.common.enums.EnvironmentType;
 import lombok.Data;
+import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @Data
@@ -18,6 +19,9 @@ public class DaramSdkProperties {
     private long telemetryFlushIntervalMs = 3000L;
     private String telemetryChannel = "http"; // "http" (로컬/기본값) 또는 "kafka" (운영용)
     private String kafkaTopic = "daram-telemetry-events";
+    /** 관리 서버 SDK 클라이언트 키 (X-Daram-Client-Key). 로그/toString 에 노출 금지. */
+    @ToString.Exclude
+    private String clientKey;
     private BatchProperties batch = new BatchProperties();
 
     @Data

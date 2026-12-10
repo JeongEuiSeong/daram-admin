@@ -1,0 +1,157 @@
+package com.daram.admin.sdk.config;
+
+import com.daram.admin.common.enums.EnvironmentType;
+import com.daram.admin.sdk.auth.SdkSecretResolver;
+import com.daram.admin.sdk.batch.DaramBatchClient;
+import com.daram.admin.sdk.cache.LocalSnapshotStore;
+import com.daram.admin.sdk.sync.ConfigurationSyncClient;
+import com.daram.admin.sdk.telemetry.HttpTelemetryPublisher;
+import com.daram.admin.sdk.telemetry.TelemetryRecord;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.web.client.RestClient;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@ExtendWith(OutputCaptureExtension.class)
+class DaramRestClientFactoryTest {
+
+    private static final String HEADER = "X-Daram-Client-Key";
+    private static final String SECRET_KEY = "dsk_live_super-secret-key-12345";
+
+    private HttpServer server;
+    private final Map<String, String> headerByPath = new ConcurrentHashMap<>();
+    private final AtomicInteger ingestCalls = new AtomicInteger();
+    private volatile int ingestStatus = 200;
+
+    @BeforeEach
+    void start() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", ex -> {
+            String path = ex.getRequestURI().getPath();
+            String h = ex.getRequestHeaders().getFirst(HEADER);
+            headerByPath.put(path, h == null ? "<none>" : h);
+            int status = 200;
+            byte[] body = "{}".getBytes();
+            if (path.equals("/api/v1/telemetry/ingest")) {
+                ingestCalls.incrementAndGet();
+                status = ingestStatus;
+                body = new byte[0];
+            } else if (path.contains("/configs") || path.contains("/claim")) {
+                body = "[]".getBytes();
+            }
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
+            if (body.length > 0) ex.getResponseBody().write(body);
+            ex.close();
+        });
+        server.start();
+    }
+
+    @AfterEach
+    void stop() {
+        server.stop(0);
+    }
+
+    private DaramSdkProperties props(String key) throws IOException {
+        DaramSdkProperties p = new DaramSdkProperties();
+        p.setManagementUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        p.setEnvType(EnvironmentType.DEV);
+        p.setLocalCacheDir(Files.createTempDirectory("daram-test").toString());
+        p.setClientKey(key);
+        return p;
+    }
+
+    private static ObjectMapper mapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        return mapper;
+    }
+
+    @Test
+    void headerAddedWhenKeySet() throws IOException {
+        RestClient c = new DaramRestClientFactory().create(props(SECRET_KEY));
+        c.get().uri("/ping").retrieve().toBodilessEntity();
+        assertThat(headerByPath.get("/ping")).isEqualTo(SECRET_KEY);
+    }
+
+    @Test
+    void headerOmittedWhenBlank() throws IOException {
+        for (String blank : new String[]{null, "", "   "}) {
+            headerByPath.clear();
+            RestClient c = new DaramRestClientFactory().create(props(blank));
+            c.get().uri("/ping").retrieve().toBodilessEntity();
+            assertThat(headerByPath.get("/ping")).isEqualTo("<none>");
+        }
+    }
+
+    @Test
+    void allFourClientsSendHeader() throws IOException {
+        DaramSdkProperties p = props(SECRET_KEY);
+        DaramRestClientFactory factory = new DaramRestClientFactory();
+
+        new ConfigurationSyncClient(new LocalSnapshotStore(p, mapper()), p, factory).sendHeartbeat();
+        new SdkSecretResolver(p, factory).resolve("ref-1");
+        new DaramBatchClient(p, factory).fetchBatchConfigs();
+        HttpTelemetryPublisher publisher = new HttpTelemetryPublisher(p, factory);
+        publisher.publish(new TelemetryRecord());
+        publisher.scheduledFlush();
+
+        assertThat(headerByPath.get("/api/v1/sync/heartbeat")).isEqualTo(SECRET_KEY);
+        assertThat(headerByPath.get("/api/v1/sync/secret/ref-1")).isEqualTo(SECRET_KEY);
+        assertThat(headerByPath.get("/api/v1/sync/batch/configs")).isEqualTo(SECRET_KEY);
+        assertThat(headerByPath.get("/api/v1/telemetry/ingest")).isEqualTo(SECRET_KEY);
+    }
+
+    @Test
+    void telemetryDroppedOn403(CapturedOutput output) throws IOException {
+        for (int status : new int[]{403, 401}) {
+            ingestCalls.set(0);
+            ingestStatus = status;
+            HttpTelemetryPublisher publisher = new HttpTelemetryPublisher(props(SECRET_KEY), new DaramRestClientFactory());
+            publisher.publish(new TelemetryRecord());
+            publisher.publish(new TelemetryRecord());
+            publisher.scheduledFlush();
+            publisher.scheduledFlush();
+            publisher.flushAndShutdown();
+            assertThat(ingestCalls.get()).as("no resend after " + status).isEqualTo(1);
+            assertThat(output.getAll()).contains("count=2").contains("status=" + status);
+        }
+        assertThat(output.getAll()).contains("ERROR");
+    }
+
+    @Test
+    void warnsOnceWhenKeyMissing(CapturedOutput output) throws IOException {
+        DaramRestClientFactory factory = new DaramRestClientFactory();
+        factory.create(props(null));
+        factory.create(props(" "));
+        String msg = "daram.sdk.client-key 미설정: 관리 서버가 ENFORCE 모드면 연동이 거부됩니다";
+        assertThat(output.getAll().split(Pattern.quote(msg), -1).length - 1).isEqualTo(1);
+    }
+
+    @Test
+    void clientKeyNotLogged(CapturedOutput output) throws IOException {
+        DaramSdkProperties p = props(SECRET_KEY);
+        assertThat(p.toString()).doesNotContain(SECRET_KEY);
+        ingestStatus = 403;
+        HttpTelemetryPublisher publisher = new HttpTelemetryPublisher(p, new DaramRestClientFactory());
+        publisher.publish(new TelemetryRecord());
+        publisher.scheduledFlush();
+        new ConfigurationSyncClient(new LocalSnapshotStore(p, mapper()), p, new DaramRestClientFactory()).syncSnapshot();
+        assertThat(output.getAll()).doesNotContain(SECRET_KEY);
+    }
+}

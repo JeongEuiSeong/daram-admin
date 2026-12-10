@@ -1,5 +1,6 @@
 package com.daram.admin.sdk.auth;
 
+import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -16,9 +17,11 @@ public class SdkSecretResolver {
     private final Map<String, String> resolvedSecrets = new ConcurrentHashMap<>();
 
     public SdkSecretResolver(DaramSdkProperties properties) {
-        this.restClient = RestClient.builder()
-                .baseUrl(properties.getManagementUrl())
-                .build();
+        this(properties, new DaramRestClientFactory());
+    }
+
+    public SdkSecretResolver(DaramSdkProperties properties, DaramRestClientFactory restClientFactory) {
+        this.restClient = restClientFactory.create(properties);
     }
 
     public String resolve(String refId) {

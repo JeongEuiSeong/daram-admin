@@ -3,6 +3,7 @@ package com.daram.admin.sdk.sync;
 import com.daram.admin.common.enums.EnvironmentType;
 import com.daram.admin.common.model.ConfigurationSnapshot;
 import com.daram.admin.sdk.cache.LocalSnapshotStore;
+import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -24,12 +25,15 @@ public class ConfigurationSyncClient {
     private final String instanceId;
 
     public ConfigurationSyncClient(LocalSnapshotStore snapshotStore, DaramSdkProperties properties) {
+        this(snapshotStore, properties, new DaramRestClientFactory());
+    }
+
+    public ConfigurationSyncClient(LocalSnapshotStore snapshotStore, DaramSdkProperties properties,
+                                   DaramRestClientFactory restClientFactory) {
         this.snapshotStore = snapshotStore;
         this.properties = properties;
         this.instanceId = "inst-" + UUID.randomUUID().toString().substring(0, 8);
-        this.restClient = RestClient.builder()
-                .baseUrl(properties.getManagementUrl())
-                .build();
+        this.restClient = restClientFactory.create(properties);
     }
 
     public String getInstanceId() {

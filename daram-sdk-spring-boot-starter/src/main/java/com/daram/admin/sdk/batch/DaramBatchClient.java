@@ -2,6 +2,7 @@ package com.daram.admin.sdk.batch;
 
 import com.daram.admin.common.enums.EnvironmentType;
 import com.daram.admin.common.model.*;
+import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
@@ -21,10 +22,12 @@ public class DaramBatchClient {
     private final DaramSdkProperties properties;
 
     public DaramBatchClient(DaramSdkProperties properties) {
+        this(properties, new DaramRestClientFactory());
+    }
+
+    public DaramBatchClient(DaramSdkProperties properties, DaramRestClientFactory restClientFactory) {
         this.properties = properties;
-        this.restClient = RestClient.builder()
-                .baseUrl(properties.getManagementUrl())
-                .build();
+        this.restClient = restClientFactory.create(properties);
     }
 
     public void registerHandlers(String instanceId, List<String> jobKeys) {

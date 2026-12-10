@@ -1,5 +1,6 @@
 package com.daram.admin.sdk.telemetry;
 
+import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -7,6 +8,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,10 +29,12 @@ public class HttpTelemetryPublisher implements TelemetryPublisher {
     private final ConcurrentLinkedQueue<TelemetryRecord> buffer = new ConcurrentLinkedQueue<>();
 
     public HttpTelemetryPublisher(DaramSdkProperties properties) {
+        this(properties, new DaramRestClientFactory());
+    }
+
+    public HttpTelemetryPublisher(DaramSdkProperties properties, DaramRestClientFactory restClientFactory) {
         this.properties = properties;
-        this.restClient = RestClient.builder()
-                .baseUrl(properties.getManagementUrl())
-                .build();
+        this.restClient = restClientFactory.create(properties);
         log.info("Initialized HttpTelemetryPublisher (Channel: HTTP, MgmtUrl: {})", properties.getManagementUrl());
     }
 
@@ -84,6 +88,16 @@ public class HttpTelemetryPublisher implements TelemetryPublisher {
                     .body(batch)
                     .retrieve()
                     .toBodilessEntity();
+            return batch.size();
+        } catch (RestClientResponseException e) {
+            int status = e.getStatusCode().value();
+            if (status == 401 || status == 403) {
+                // 인증/인가 거부: 재시도해도 동일하게 거부되므로 배치를 폐기하고 재큐잉하지 않는다.
+                log.error("Telemetry batch dropped: rejected by management server (count={}, status={}). "
+                        + "daram.sdk.client-key 설정을 확인하세요.", batch.size(), status);
+            } else {
+                log.debug("Telemetry HTTP ingestion failed: status={}", status);
+            }
             return batch.size();
         } catch (Exception e) {
             log.debug("Telemetry HTTP ingestion failed: {}", e.getMessage());

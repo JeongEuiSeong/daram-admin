@@ -61,8 +61,14 @@ public class DaramAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public SdkSecretResolver sdkSecretResolver(DaramSdkProperties properties) {
-        return new SdkSecretResolver(properties);
+    public DaramRestClientFactory daramRestClientFactory() {
+        return new DaramRestClientFactory();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public SdkSecretResolver sdkSecretResolver(DaramSdkProperties properties, DaramRestClientFactory daramRestClientFactory) {
+        return new SdkSecretResolver(properties, daramRestClientFactory);
     }
 
     @Bean
@@ -92,8 +98,8 @@ public class DaramAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(TelemetryPublisher.class)
     @ConditionalOnProperty(name = "daram.sdk.telemetry-channel", havingValue = "http", matchIfMissing = true)
-    public TelemetryPublisher httpTelemetryPublisher(DaramSdkProperties properties) {
-        return new HttpTelemetryPublisher(properties);
+    public TelemetryPublisher httpTelemetryPublisher(DaramSdkProperties properties, DaramRestClientFactory daramRestClientFactory) {
+        return new HttpTelemetryPublisher(properties, daramRestClientFactory);
     }
 
     @Bean
@@ -104,8 +110,9 @@ public class DaramAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ConfigurationSyncClient configurationSyncClient(LocalSnapshotStore localSnapshotStore, DaramSdkProperties properties) {
-        return new ConfigurationSyncClient(localSnapshotStore, properties);
+    public ConfigurationSyncClient configurationSyncClient(
+            LocalSnapshotStore localSnapshotStore, DaramSdkProperties properties, DaramRestClientFactory daramRestClientFactory) {
+        return new ConfigurationSyncClient(localSnapshotStore, properties, daramRestClientFactory);
     }
 
     @Bean
@@ -204,8 +211,8 @@ public class DaramAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnProperty(prefix = "daram.sdk.batch", name = "enabled", havingValue = "true", matchIfMissing = true)
-    public DaramBatchClient daramBatchClient(DaramSdkProperties properties) {
-        return new DaramBatchClient(properties);
+    public DaramBatchClient daramBatchClient(DaramSdkProperties properties, DaramRestClientFactory daramRestClientFactory) {
+        return new DaramBatchClient(properties, daramRestClientFactory);
     }
 
     @Bean
