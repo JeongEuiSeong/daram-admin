@@ -182,7 +182,7 @@ env:
 
 ### 5.5. PERMISSIVE $\rightarrow$ ENFORCE 전환 절차
 
-관리 서버의 `daram.sdk-auth.mode`(환경 변수로는 `DARAM_SDKAUTH_MODE`) 기본값은 `PERMISSIVE`입니다. 키 없는 요청은 통과시키되 경고 로그와 집계를 남기므로, 운영 중인 서비스를 끊지 않고 다음 순서로 전환합니다.
+관리 서버의 `daram.sdk-auth.mode`(환경 변수로는 `DARAM_SDK_AUTH_MODE`) 기본값은 `PERMISSIVE`입니다. 키 없는 요청은 통과시키되 경고 로그와 집계를 남기므로, 운영 중인 서비스를 끊지 않고 다음 순서로 전환합니다.
 
 1. Management API를 `PERMISSIVE`로 배포합니다(Flyway V8 적용). 키를 보낸 요청은 이 모드에서도 엄격히 검증됩니다.
 2. `SUPER_ADMIN`이 서비스별 클라이언트를 등록합니다. 현재 운영 배포는 모두 DEV이므로 `ysg/DEV/ysg-batch`, `ysg/DEV/ysg-batch-households`, `ysg/DEV/ysg-batch-station-price`, `sample-service/DEV/sample-receiver-service` 4개입니다. PROD 클라이언트는 PROD 배포가 생길 때 등록합니다.
