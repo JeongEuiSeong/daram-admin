@@ -16,6 +16,8 @@ public interface SdkClientKeyRepository extends JpaRepository<SdkClientKeyEntity
 
     List<SdkClientKeyEntity> findByClientId(Long clientId);
 
+    List<SdkClientKeyEntity> findByClientIdIn(java.util.Collection<Long> clientIds);
+
     /** 조건부 갱신: 다른 트랜잭션의 폐기/교체 결과(status, expires_at)를 덮어쓰지 않도록 last_used_at 만 쓴다. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update SdkClientKeyEntity k set k.lastUsedAt = :now "

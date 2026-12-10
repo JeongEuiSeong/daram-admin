@@ -51,7 +51,8 @@ class ProjectAdminServiceTest {
     private static final List<String> DELETED_TABLES = List.of(
             "api_call_payloads", "api_call_records", "test_jobs", "batch_job_executions",
             "batch_trigger_commands", "batch_jobs", "runtime_instances", "secrets",
-            "configuration_snapshots", "configuration_drafts", "project_members", "projects");
+            "configuration_snapshots", "configuration_drafts", "sdk_keyless_requests", "sdk_client_keys",
+            "sdk_clients", "project_members", "projects");
 
     @Autowired private ProjectAdminService service;
     @Autowired private ProjectRepository projectRepository;
@@ -270,6 +271,9 @@ class ProjectAdminServiceTest {
         seed("p-del");
         service.archive("p-del", "admin");
 
+        assertThat(service.previewDeletion("p-del").rowCounts())
+                .containsEntry("sdk_clients", 1L).containsEntry("sdk_client_keys", 1L)
+                .containsEntry("sdk_keyless_requests", 1L);
         Map<String, Long> sampleBefore = countsFor("sample-service");
         setNow(t0.plus(Duration.ofDays(7)).plus(Duration.ofMinutes(1)));
 
@@ -280,6 +284,8 @@ class ProjectAdminServiceTest {
                 .containsEntry("configuration_snapshots", 1L).containsEntry("batch_jobs", 1L)
                 .containsEntry("batch_job_executions", 1L).containsEntry("api_call_records", 1L)
                 .containsEntry("api_call_payloads", 1L).containsEntry("project_members", 1L)
+                .containsEntry("sdk_clients", 1L).containsEntry("sdk_client_keys", 1L)
+                .containsEntry("sdk_keyless_requests", 1L)
                 .containsEntry("projects", 1L);
         assertThat(countsFor("p-del").values()).allMatch(c -> c == 0L);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM api_call_payloads WHERE record_id = 99001", Long.class)).isZero();
@@ -311,6 +317,11 @@ class ProjectAdminServiceTest {
         jdbc.update("INSERT INTO batch_job_executions (execution_id, project_key, env_type, job_key, trigger_type, triggered_by, status) VALUES (?, ?, 'DEV', 'job', 'MANUAL', 'admin', 'SUCCESS')", "exec-" + key, key);
         jdbc.update("INSERT INTO api_call_records (id, correlation_id, project_key, env_type, system_id, api_id, http_method, endpoint, status_code, response_time_ms, is_success) VALUES (99001, 'c', ?, 'DEV', 's', 'a', 'GET', '/x', 200, 1, TRUE)", key);
         jdbc.update("INSERT INTO api_call_payloads (record_id, request_body) VALUES (99001, 'body')");
+        jdbc.update("INSERT INTO sdk_clients (project_key, env_type, client_name, status, created_by) VALUES (?, 'DEV', 'del-svc', 'ACTIVE', 'admin')", key);
+        jdbc.update("INSERT INTO sdk_client_keys (client_id, key_prefix, key_hash, status, created_by) "
+                + "SELECT id, ?, 'h', 'ACTIVE', 'admin' FROM sdk_clients WHERE project_key = ?", "k" + Math.abs(key.hashCode()), key);
+        jdbc.update("INSERT INTO sdk_keyless_requests (project_key, env_type, instance_id, path_group, first_seen_at, last_seen_at, hit_count) "
+                + "VALUES (?, 'DEV', 'i', 'sync', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1)", key);
     }
 
     private Map<String, Long> countsFor(String key) {
@@ -318,6 +329,8 @@ class ProjectAdminServiceTest {
         for (String t : DELETED_TABLES) {
             String sql = t.equals("api_call_payloads")
                     ? "SELECT COUNT(*) FROM api_call_payloads WHERE record_id IN (SELECT id FROM api_call_records WHERE project_key = ?)"
+                    : t.equals("sdk_client_keys")
+                    ? "SELECT COUNT(*) FROM sdk_client_keys WHERE client_id IN (SELECT id FROM sdk_clients WHERE project_key = ?)"
                     : "SELECT COUNT(*) FROM " + t + " WHERE project_key = ?";
             m.put(t, jdbc.queryForObject(sql, Long.class, key));
         }

@@ -63,8 +63,14 @@ public class ProjectAdminService {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("api_call_payloads", "DELETE FROM api_call_payloads WHERE record_id IN (SELECT id FROM api_call_records WHERE project_key = ?)");
         for (String t : List.of("api_call_records", "test_jobs", "batch_job_executions", "batch_trigger_commands",
-                "batch_jobs", "runtime_instances", "secrets", "configuration_snapshots", "configuration_drafts",
-                "project_members", "projects")) {
+                "batch_jobs", "runtime_instances", "secrets", "configuration_snapshots", "configuration_drafts")) {
+            m.put(t, "DELETE FROM " + t + " WHERE project_key = ?");
+        }
+        // SDK 인증 테이블: 키 → 클라이언트 순(자식 먼저). FK ON DELETE CASCADE 가 있어도 미리보기 건수와 명시적 순서를 위해 직접 지운다.
+        m.put("sdk_keyless_requests", "DELETE FROM sdk_keyless_requests WHERE project_key = ?");
+        m.put("sdk_client_keys", "DELETE FROM sdk_client_keys WHERE client_id IN (SELECT id FROM sdk_clients WHERE project_key = ?)");
+        m.put("sdk_clients", "DELETE FROM sdk_clients WHERE project_key = ?");
+        for (String t : List.of("project_members", "projects")) {
             m.put(t, "DELETE FROM " + t + " WHERE project_key = ?");
         }
         return m;

@@ -2,6 +2,9 @@ package com.daram.admin.management.sdkauth;
 
 import com.daram.admin.common.enums.EnvironmentType;
 import com.daram.admin.management.audit.AuditLogService;
+import com.daram.admin.management.domain.ProjectEntity;
+import com.daram.admin.management.domain.ProjectStatus;
+import com.daram.admin.management.repository.ProjectRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +38,7 @@ public class SdkKeyService {
     private final SdkClientRepository clientRepository;
     private final SdkClientKeyRepository keyRepository;
     private final AuditLogService auditLogService;
+    private final ProjectRepository projectRepository;
     private final Clock clock;
 
     private final SecureRandom random = new SecureRandom();
@@ -44,6 +48,8 @@ public class SdkKeyService {
         if (clientName == null || !NAME.matcher(clientName).matches()) {
             throw new IllegalArgumentException("clientName must match [a-z0-9-]{3,48}");
         }
+        assertNotArchived(projectRepository.findByProjectKey(projectKey)
+                .orElseThrow(() -> new IllegalArgumentException("project not found: " + projectKey)));
         if (clientRepository.existsByProjectKeyAndEnvTypeAndClientName(projectKey, envType, clientName)) {
             throw new IllegalStateException("SDK client already exists: " + clientName);
         }
@@ -67,6 +73,7 @@ public class SdkKeyService {
         if (client.getStatus() == SdkClientStatus.REVOKED) {
             throw new IllegalStateException("SDK client is revoked: " + clientId);
         }
+        projectRepository.findByProjectKey(client.getProjectKey()).ifPresent(this::assertNotArchived);
         Instant now = Instant.now(clock);
         Instant expiresAt = now.plus(Duration.ofHours(graceHours));
         for (SdkClientKeyEntity key : keyRepository.findByClientId(clientId)) {
@@ -86,6 +93,9 @@ public class SdkKeyService {
     public void revoke(Long clientId, String actor) {
         SdkClientEntity client = clientRepository.findByIdForUpdate(clientId)
                 .orElseThrow(() -> new IllegalArgumentException("SDK client not found: " + clientId));
+        if (client.getStatus() == SdkClientStatus.REVOKED) {
+            return; // 멱등: 이미 폐기된 클라이언트는 감사 로그를 중복 기록하지 않는다.
+        }
         Instant now = Instant.now(clock);
         String lastPrefix = null;
         for (SdkClientKeyEntity key : keyRepository.findByClientId(clientId)) {
@@ -141,6 +151,12 @@ public class SdkKeyService {
         keyRepository.touchLastUsed(key.getId(), now, threshold);
         clientRepository.touchLastUsed(client.getId(), now, threshold);
         return Optional.of(principal);
+    }
+
+    private void assertNotArchived(ProjectEntity project) {
+        if (project.getStatus() == ProjectStatus.ARCHIVED) {
+            throw new SdkProjectArchivedException(project.getProjectKey());
+        }
     }
 
     private IssuedKey issueKey(SdkClientEntity client, String actor, Instant now) {
