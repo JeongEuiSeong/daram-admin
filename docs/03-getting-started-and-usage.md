@@ -192,6 +192,14 @@ env:
 5. `daram.sdk-auth.mode=ENFORCE`로 바꿔 재배포합니다. 모드는 설정과 재배포로만 바꾸며 런타임 토글은 없습니다.
 6. 키 없는 요청, 잘못된 키(401)가 더 이상 통과하지 않는지 확인합니다. 전환 전 SDK 경로가 열려 있던 기간에 시크릿 refId가 노출됐을 가능성이 있으므로, 운영 시크릿 값 교체 여부를 검토합니다(교체는 운영자가 판단).
 
+### 5.6. 관리 API CORS 허용 출처
+
+관리 API는 세션 쿠키로 인증하므로 CORS를 정확히 일치하는 출처 목록(`daram.security.cors.allowed-origins`)으로만 허용합니다. 와일드카드(`*`)는 무시됩니다.
+
+- **로컬 개발:** 기본값 `http://localhost:3000`(Vite 개발 서버)만 허용합니다. 다른 포트로 UI를 띄우면 `application.yml`에 출처를 추가하세요.
+- **k8s(lab):** 기본값이 비어 있어 교차 출처 요청을 모두 거부합니다. 운영 UI는 API와 같은 출처라 설정이 필요 없습니다. 다른 출처의 화면에서 호출해야 할 때만 `DARAM_CORS_ALLOWED_ORIGINS`에 쉼표로 구분해 넣습니다(예: `https://admin.example.com,https://ops.example.com`).
+- **증상:** 브라우저 콘솔의 CORS 오류와 함께 403(`Invalid CORS request`)이 나오면 화면의 출처가 목록에 없는 것입니다.
+
 ---
 
 ## 6. 로컬 개발 DB(`H2`) 관련 팁

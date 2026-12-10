@@ -1,6 +1,12 @@
 server:
   shutdown: graceful
 
+daram:
+  security:
+    cors:
+      # 운영 UI는 API와 같은 출처라 CORS가 필요 없다. 교차 출처가 필요하면 쉼표로 구분해 주입(기본: 모두 거부).
+      allowed-origins: ${DARAM_CORS_ALLOWED_ORIGINS:}
+
 spring:
   lifecycle:
     timeout-per-shutdown-phase: 20s

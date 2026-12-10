@@ -64,6 +64,7 @@ flowchart TB
 | **SDK 보안** | **서비스별 SDK API 키 인증 & 범위 강제 (`SdkClientAuthFilter` / `SdkScopeGuard`)** | `X-Daram-Client-Key`/Bearer, SHA-256 해시 저장 + `MessageDigest.isEqual`, `OncePerRequestFilter`, 조건부 UPDATE, Flyway V8 (`sdk_clients`/`sdk_client_keys`/`sdk_keyless_requests`), PERMISSIVE→ENFORCE 전환 모드 | SDK 경로(`/api/v1/sync/**`, `/api/v1/telemetry/**`)가 무인증이라 URL의 projectKey·envType·refId만 알면 다른 서비스의 설정·시크릿을 읽고 실행 상태를 위조할 수 있었다. 서비스(클라이언트)마다 키를 발급해 호출자를 식별하고, 모든 SDK 엔드포인트에서 키가 속한 프로젝트·환경으로 범위를 강제하며, 무중단 전환을 위해 키 없는 요청을 집계해 ENFORCE 전환 근거로 삼는다 |
 | **SDK 보안** | **SDK 클라이언트 키 수명주기 관리 (발급·교체·폐기, 최고관리자 콘솔)** | `/api/v1/admin/projects/{key}/sdk-clients`, `PESSIMISTIC_WRITE` 직렬화, 유예 교체(1~168h), 1회성 키 표시 모달, 키 없는 요청 24시간 집계 표, 운영자 읽기 전용 화면 | 키는 발급 시 한 번만 원문을 보여주고 해시만 저장하므로 유출·퇴사 시 즉시 폐기와 무중단 교체 수단이 필요하다. 교체 중 유예 기간에는 구·신 키를 모두 허용해 서비스 재배포 순서에 의존하지 않게 하고, 키 정보는 SUPER_ADMIN만 다루며 운영자는 이름·상태·마지막 사용 시각만 본다 |
 | **SDK 보안** | **SDK 스타터 키 주입 & 인증 거부 대응** | `daram.sdk.client-key`(`DARAM_SDK_CLIENT_KEY`), `DaramRestClientFactory`, 속도 제한 ERROR 로그 | 4개 SDK HTTP 클라이언트(설정 동기화·시크릿·배치·텔레메트리)가 같은 헤더를 붙이고, 인증 거부를 조용히 삼키지 않고 운영자가 알아챌 수 있게 한다. 거부된 텔레메트리 배치는 재전송하지 않고 버려 정상 항목이 막히지 않게 한다 |
+| **보안 & 인가** | **자격증명 CORS 출처 화이트리스트 (`CorsProperties`)** | Spring Security `CorsConfigurationSource`, `@ConfigurationProperties` record, 정확 일치 `allowedOrigins` + `allowCredentials` | 기존 `allowedOriginPatterns("*")` + 자격증명 허용 조합은 임의 사이트의 Origin을 그대로 반사해 세션 쿠키를 실은 교차 출처 요청을 허용했다. 출처를 설정 목록(정확 일치)으로 제한하고 와일드카드를 버려 CSRF·데이터 탈취 경로를 닫는다 |
 | **보안 & 인가** | **단일 인증 세션 기반 작업자 식별 일원화** | React Context, HttpOnly Session Cookie, Audit Trail Sync | 프로토타입 단계의 헤더 모의(Mock) 작업자 선택기를 완전 제거하고, 2FA 실로그인 세션 기반으로 작업자 신원을 일원화하여 금융 감사 추적의 무결성 보장 |
 | **보안 & 인가** | **권한 기반 화면별 등록/수정 가드 (Fine-grained RBAC UI Guard)** | React Props, RBAC Token Context, Backend RbacAccessInterceptor, MenuPermission (`canWrite`) | 조회 전용 운영자(`VIEWER_GROUP` 등)가 무단으로 비즈니스 정책이나 API 설정을 변경할 수 없도록 UI 등록/수정/삭제 버튼을 동적으로 비활성화하고, 비인가 REST 호출은 백엔드 인터셉터에서 403 Forbidden으로 2중 원천 차단 |
 | **형상 관리** | **Feature Flag & System Policy 동적 등록/수정/Kill-Switch** | React Modal, Draft Pipeline, Dynamic JSON State, In-line Editing | 코드 재배포 없이 런타임에 점진적 롤아웃(Canary), 화이트리스트 타겟팅, 긴급 Kill-Switch 및 타입 안전(String, Number, Boolean, JSON) 운영 정책을 실시간 등록/수정 |
@@ -223,6 +224,20 @@ flowchart TB
 
 ---
 
+### 3.2.5. 자격증명 CORS 출처 화이트리스트
+
+- **존재 이유 (Problem & Why):** 관리 API는 세션 쿠키로 인증하면서 CORS를 `allowedOriginPatterns("*")` + `allowCredentials(true)`로 열어 두었다. 이 조합은 요청의 Origin을 그대로 반사하므로, lab에서 `Origin: http://evil.example` 사전 요청에도 `Access-Control-Allow-Origin: http://evil.example`과 `Allow-Credentials: true`가 응답됐다. 로그인한 관리자가 악성 페이지를 열면 그 페이지가 관리자 세션으로 API를 호출하고 응답을 읽을 수 있는 구조였다(CSRF 보호도 꺼져 있음).
+- **설계 및 해결 방식 (Architecture & How):**
+  - **정확 일치 화이트리스트:** `daram.security.cors.allowed-origins`(`CorsProperties` record) 목록만 `setAllowedOrigins`로 허용한다. 패턴·와일드카드는 쓰지 않으며, 설정에 `*`가 섞여 있으면 WARN 후 버린다. 빈 값·공백은 제거하고 중복을 없앤다.
+  - **환경별 기본값:** 로컬(`application.yml`)은 Vite 개발 서버 `http://localhost:3000`만 허용한다(Vite 프록시가 Host를 바꾸므로 교차 출처로 판정됨). `k8s` 프로필은 `${DARAM_CORS_ALLOWED_ORIGINS:}` 기본값이 비어 있어 교차 출처를 모두 거부한다. 운영 UI는 API와 같은 출처(`/api` 라우팅)라 CORS가 필요 없고, SDK 서버 간 호출은 Origin 헤더가 없어 영향이 없다.
+  - **빈 정의 정리:** `.cors(Customizer.withDefaults())`가 `corsConfigurationSource` 빈을 사용하도록 바꿔 설정과 필터 체인이 같은 빈을 본다. 사전 요청 결과는 30분 캐시(`maxAge`).
+- **적용 기술 및 라이브러리 (Tech Stack):** Spring Security CORS(`CorsFilter`, `DefaultCorsProcessor`), Spring Boot `@ConfigurationProperties`(record 생성자 바인딩, 쉼표 구분 목록), `Binder` 기반 바인딩 테스트, MockMvc.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - **Fail-closed:** 목록이 비거나 잘못 바인딩되면 교차 출처를 전부 거부한다(같은 출처 UI·SDK는 무관). 허용되지 않은 출처의 사전 요청과 실제 요청은 모두 403이며 `Access-Control-Allow-*` 헤더가 붙지 않는다.
+  - **회귀 방지 테스트:** 허용 출처 사전 요청 200+자격증명, 미허용 출처 사전/실제 요청 403, Origin 없는 SDK 호출 무영향, 빈 목록 전부 거부, 와일드카드 무시, 빈 문자열·쉼표 목록 바인딩까지 8개 테스트(`CorsPolicyTest`)로 고정한다.
+
+---
+
 ### 3.3. 분산 배치 거버넌스 & 동적 스케줄링 (Control Plane ↔ SDK Worker)
 
 #### 1) Control Plane / Execution Plane 분리 및 Strict DB-First 메타데이터 관리
@@ -324,13 +339,14 @@ flowchart TB
 | **Key Granularity** | 프로젝트가 아닌 서비스(클라이언트)·환경별 키 | 프로젝트 단위 키 하나를 여러 서비스가 공유하면 한 곳의 유출이 전체 폐기·재배포로 이어지고 감사 로그에서 호출 주체를 구분할 수 없다. 서비스별 키는 개별 폐기·교체와 `client_name` 기반 추적을 가능하게 한다 |
 | **Concurrency Control** | 인증 경로 조건부 UPDATE (엔티티 save 배제) | 인증이 로드한 키 엔티티를 저장하면 그 사이 완료된 폐기·교체를 덮어쓰는 lost update가 생긴다. `last_used_at` 갱신과 `RETIRING→REVOKED` 전이를 조건부 UPDATE로 바꿔 인증이 상태를 되돌리지 못하게 했다 |
 | **Audit Throttling** | 범위 불일치·인증 실패 감사를 클라이언트/출처 단위 분당 1건 + 1만 건 상한 | 인그레스 뒤라 IP로 서비스를 식별할 수 없고, 잘못된 설정의 서비스가 초당 수십 회 재시도하면 감사 테이블이 폭주한다. 클라이언트 단위로 제한해 증적은 남기되 폭주를 막는다 |
+| **CORS Policy** | 정확 일치 출처 화이트리스트(`daram.security.cors.allowed-origins`) + 자격증명 허용, k8s 기본 전부 거부 | 세션 쿠키 인증이라 자격증명 허용은 필요하지만, 와일드카드 패턴과 함께 쓰면 임의 출처를 반사한다. 운영 UI는 같은 출처로 서비스되므로 운영 기본값을 비워 두는 편이 가장 안전하고, 필요할 때만 환경 변수로 출처를 추가한다. CSRF 토큰 도입은 같은 출처 SPA 구조에서 별도 과제로 남긴다 |
 | **Container & Orchestration** | Maven Jib, Private GHCR, k3s, Traefik Gateway API, ArgoCD, HPA v2 | 로컬 Docker 데몬 없는 ARM64 OCI 이미지 빌드, `ingress-nginx` 은퇴에 따른 표준 Gateway API(`HTTPRoute`) 라우팅, GitOps Pull 자동 배포(ArgoCD) 및 CPU 기반 오토스케일링 구현 |
 
 ---
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **220개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 181개, `daram-sdk-spring-boot-starter` 32개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **228개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 189개, `daram-sdk-spring-boot-starter` 32개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:

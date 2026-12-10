@@ -9,6 +9,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -26,7 +27,7 @@ import java.util.List;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties(SdkAuthProperties.class)
+@EnableConfigurationProperties({SdkAuthProperties.class, CorsProperties.class})
 public class SecurityConfig {
 
     @Bean
@@ -43,7 +44,7 @@ public class SecurityConfig {
         SdkClientAuthFilter sdkClientAuthFilter =
                 new SdkClientAuthFilter(sdkKeyService, sdkAuthProperties, auditLogService, sdkAuthAuditThrottle);
         http
-                .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+                .cors(Customizer.withDefaults()) // corsConfigurationSource 빈(출처 화이트리스트) 사용
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 .authorizeHttpRequests(auth -> auth
@@ -59,13 +60,18 @@ public class SecurityConfig {
         return http.build();
     }
 
+    /**
+     * 출처 화이트리스트 CORS. 세션 쿠키를 쓰므로 allowCredentials=true 이고, 그 대신 허용 출처는 정확히 일치하는 목록만 둔다
+     * (이전의 allowedOriginPatterns("*") + credentials 조합은 임의 사이트에 자격증명 요청을 허용했다).
+     */
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public static CorsConfigurationSource corsConfigurationSource(CorsProperties corsProperties) {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("*"));
+        config.setAllowedOrigins(corsProperties.allowedOrigins());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setAllowCredentials(true);
+        config.setMaxAge(1800L);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);

@@ -33,6 +33,9 @@ daram:
     master-key: "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=" # Base64 32 bytes for dev
   security:
     jwt-secret: "dGFyZ2V0LXN1cGVyLXNlY3JldC1qd3Qta2V5LTEyMzQ1Njc4OTAxMjM0NTY3ODkwMQ=="
+    cors:
+      # 자격증명 허용 CORS 화이트리스트(정확한 origin, 와일드카드 불가). 로컬 Vite 개발 서버만 기본 허용.
+      allowed-origins: http://localhost:3000
   sdk-auth:
     mode: PERMISSIVE # PERMISSIVE(키 없으면 통과, 전환기) | ENFORCE(키 필수)
 

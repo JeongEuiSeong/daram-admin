@@ -18,5 +18,7 @@ daram:
     master-key: "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
   security:
     jwt-secret: "dGFyZ2V0LXN1cGVyLXNlY3JldC1qd3Qta2V5LTEyMzQ1Njc4OTAxMjM0NTY3ODkwMQ=="
+    cors:
+      allowed-origins: http://localhost:3000
   sdk-auth:
     mode: PERMISSIVE
