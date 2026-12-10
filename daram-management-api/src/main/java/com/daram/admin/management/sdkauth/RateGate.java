@@ -1,5 +1,8 @@
 package com.daram.admin.management.sdkauth;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
@@ -11,16 +14,26 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class RateGate {
 
+    private static final Logger log = LoggerFactory.getLogger(RateGate.class);
     private static final long SWEEP_INTERVAL_MS = 10_000;
+    private static final long SATURATION_WARN_INTERVAL_MS = 60_000;
 
     private final Duration interval;
     private final int maxEntries;
     private final ConcurrentHashMap<String, Instant> last = new ConcurrentHashMap<>();
     private final AtomicLong lastSweepMs = new AtomicLong(Long.MIN_VALUE);
+    private final AtomicLong lastSaturationWarnMs = new AtomicLong(Long.MIN_VALUE);
+    private final String saturationMessage;
 
     RateGate(Duration interval, int maxEntries) {
+        this(interval, maxEntries, null);
+    }
+
+    /** @param saturationMessage cap 도달로 새 키를 거부할 때 최대 1분에 1회 WARN 으로 남길 메시지(null 이면 로그 없음) */
+    RateGate(Duration interval, int maxEntries, String saturationMessage) {
         this.interval = interval;
         this.maxEntries = maxEntries;
+        this.saturationMessage = saturationMessage;
     }
 
     boolean tryAcquire(String key, Instant now) {
@@ -28,9 +41,11 @@ final class RateGate {
             sweep(now);
         }
         boolean[] allowed = {false};
+        boolean[] saturated = {false};
         last.compute(key, (k, prev) -> {
             if (prev == null) {
                 if (last.size() >= maxEntries) {
+                    saturated[0] = true;
                     return null; // 가득 참: 새 키는 기록/통과시키지 않고 증가도 없다.
                 }
                 allowed[0] = true;
@@ -42,7 +57,22 @@ final class RateGate {
             }
             return prev;
         });
+        if (saturated[0]) {
+            warnSaturated(now);
+        }
         return allowed[0];
+    }
+
+    private void warnSaturated(Instant now) {
+        if (saturationMessage == null) {
+            return;
+        }
+        long nowMs = now.toEpochMilli();
+        long prev = lastSaturationWarnMs.get();
+        if ((prev == Long.MIN_VALUE || nowMs - prev >= SATURATION_WARN_INTERVAL_MS)
+                && lastSaturationWarnMs.compareAndSet(prev, nowMs)) {
+            log.warn(saturationMessage);
+        }
     }
 
     private void sweep(Instant now) {

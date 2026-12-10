@@ -108,6 +108,22 @@ class SdkClientAdminControllerTest {
     }
 
     @Test
+    @DisplayName("폐기된 이름은 재등록하면 같은 클라이언트가 새 키로 되살아나고, ACTIVE 이름은 409")
+    void revokedNameCanBeReRegistered() throws Exception {
+        var admin = fixtures.loginAs("admin");
+        var created = mvc.perform(post(ADMIN).session(admin).contentType(MediaType.APPLICATION_JSON).content(body("DEV", "revive-svc")))
+                .andExpect(status().isCreated()).andReturn();
+        String id = com.jayway.jsonpath.JsonPath.read(created.getResponse().getContentAsString(), "$.clientId").toString();
+        mvc.perform(post(ADMIN + "/" + id + "/revoke").session(admin)).andExpect(status().isOk());
+        mvc.perform(post(ADMIN).session(admin).contentType(MediaType.APPLICATION_JSON).content(body("DEV", "revive-svc")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.clientId").value(Integer.parseInt(id)));
+        mvc.perform(post(ADMIN).session(admin).contentType(MediaType.APPLICATION_JSON).content(body("DEV", "revive-svc")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("SDK_CLIENT_DUPLICATE"));
+    }
+
+    @Test
     @DisplayName("OPERATOR/VIEWER 는 관리 API 403")
     void operatorAndViewerForbiddenOnAdmin() throws Exception {
         for (String user : List.of("operator1", "viewer1")) {

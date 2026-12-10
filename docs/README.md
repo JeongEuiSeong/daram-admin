@@ -24,7 +24,7 @@
    - **규칙 3:** 파일 참조 시 클릭 가능한 `file:///` 마크다운 링크 사용 및 명확한 한국어 응답.
 3. **현재 상태 요약 (2026-12 기준):**
    - **완료:** 금융 보안/RBAC, 설정/시크릿 파이프라인, 1단계 SDK 분산 거버넌스(`@Idempotent`, Outbox, Saga), Admin UI 화면별 등록/수정 + 2중 권한 가드, 분산 배치 거버넌스(Strict DB-first, 동적 Cron, 중앙 DB 분산 락, Kill-Switch 2단계 안전장치), 서비스별 SDK API 키 인증(PERMISSIVE→ENFORCE 전환)과 4-eyes 승인 강화(작성자·요청자 분리).
-   - **검증:** 백엔드 4개 모듈 총 215개 테스트 100% Pass + `sample-receiver-service` 패키징 + `daram-admin-ui` 빌드 통과.
+   - **검증:** 백엔드 4개 모듈 총 220개 테스트 100% Pass + `sample-receiver-service` 패키징 + `daram-admin-ui` 빌드 통과.
    - **다음 우선 과제:** [04-roadmap-and-next-steps.md](file:///Users/jes/workspace/daram-admin/docs/04-roadmap-and-next-steps.md) 참고.
 
 ---

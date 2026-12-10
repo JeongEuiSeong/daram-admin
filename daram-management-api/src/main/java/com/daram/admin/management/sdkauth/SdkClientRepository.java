@@ -20,7 +20,7 @@ public interface SdkClientRepository extends JpaRepository<SdkClientEntity, Long
     @Query("select c from SdkClientEntity c where c.id = :id")
     Optional<SdkClientEntity> findByIdForUpdate(@Param("id") Long id);
 
-    boolean existsByProjectKeyAndEnvTypeAndClientName(String projectKey, EnvironmentType envType, String clientName);
+    Optional<SdkClientEntity> findByProjectKeyAndEnvTypeAndClientName(String projectKey, EnvironmentType envType, String clientName);
 
     List<SdkClientEntity> findByProjectKey(String projectKey);
 

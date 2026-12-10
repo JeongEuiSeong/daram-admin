@@ -210,8 +210,8 @@ flowchart TB
   - **서비스별 키:** 프로젝트당 하나가 아니라 클라이언트(서비스·환경 단위, 예: `ysg/DEV/ysg-batch-households`)마다 키(`dk_<8자 prefix>_<32자>`)를 발급한다. 한 서비스의 유출·폐기가 다른 서비스에 영향을 주지 않고, 감사 로그와 하트비트·배치 실행 이력(`client_name` 컬럼)에서 호출 주체를 서비스 단위로 특정한다.
   - **인증 필터:** `SdkClientAuthFilter`가 `X-Daram-Client-Key` 또는 `Authorization: Bearer`를 읽어(공백 값은 없는 것으로 취급) prefix로 후보를 찾고 SHA-256 해시를 `MessageDigest.isEqual`로 비교한다. 잘못되거나 폐기·만료된 키는 두 모드 모두 `401 SDK_AUTH_INVALID`, 키 없음은 PERMISSIVE에서 통과(경고 로그 + 집계)·ENFORCE에서 `401 SDK_AUTH_REQUIRED`다. 키를 보냈다면 PERMISSIVE에서도 엄격하게 검사한다.
   - **범위 강제:** `SdkScopeGuard`가 모든 SDK 엔드포인트에서 요청·본문의 projectKey/envType을 키의 principal과 대조한다. 값이 비어 있으면 principal 값으로 채우고(null로 우회 불가), 다르면 `403 SDK_SCOPE_MISMATCH`다. 시크릿은 principal 범위로 좁혀 조회해 범위 밖 refId는 404, 하트비트·실행 보고·명령 처리는 기존 행의 소유(프로젝트·환경)를 쓰기 전에 검증하고, 락 키는 접두사를 검증하며, 텔레메트리 배치는 한 건이라도 불일치하면 통째로 거부한다.
-  - **무중단 전환 모드:** `daram.sdk-auth.mode`(PERMISSIVE 기본 / ENFORCE). 키 없는 요청은 `sdk_keyless_requests`에 (프로젝트, 환경, instanceId, 경로 그룹) 단위로 집계되어 콘솔의 "최근 24시간 키 없는 요청" 표가 된다. 이 표가 비면 ENFORCE로 바꿔도 된다는 go/no-go 신호다.
-  - **키 수명주기:** SUPER_ADMIN 전용 API로 발급(원문은 응답에 한 번만)·교체(유예 1~168시간, 기본 24)·폐기(멱등). 교체 중에는 이전 키가 `RETIRING`으로 유예 기간 동안 유효하다. 프로젝트 영구 삭제 시 SDK 행도 함께 삭제된다.
+  - **무중단 전환 모드:** `daram.sdk-auth.mode`(PERMISSIVE 기본 / ENFORCE). 키 없는 요청은 `sdk_keyless_requests`에 (프로젝트, 환경, instanceId, 경로 그룹) 단위로 집계(마지막 관측 후 7일이 지난 행은 매일 03:30 정리)되어 콘솔의 "최근 24시간 키 없는 요청" 표가 된다. 이 표가 비면 ENFORCE로 바꿔도 된다는 go/no-go 신호다.
+  - **키 수명주기:** SUPER_ADMIN 전용 API로 발급(원문은 응답에 한 번만)·교체(유예 1~168시간, 기본 24)·폐기(멱등). 폐기된 이름을 다시 등록하면 같은 행을 되살려 새 키를 발급하고(이전 키는 계속 폐기 상태, 유출 대응 = 폐기 → 같은 이름 재등록), ACTIVE 이름은 409다. 교체 중에는 이전 키가 `RETIRING`으로 유예 기간 동안 유효하다. 프로젝트 영구 삭제 시 SDK 행도 함께 삭제된다.
 - **적용 기술 및 라이브러리 (Tech Stack):** Spring `OncePerRequestFilter`, `java.security.MessageDigest`(SHA-256, 상수 시간 비교), `SecureRandom`, Spring Data JPA(`@Lock(PESSIMISTIC_WRITE)`, 조건부 `@Modifying` UPDATE), `Propagation.REQUIRES_NEW`, Flyway V8, SDK 측 Spring `RestClient` 기본 헤더(`DaramRestClientFactory`), React/TypeScript(`SdkClientPanel`, `IssuedKeyModal`).
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
   - **Fail-closed:** 키 저장소 조회·트랜잭션 오류는 `503 SDK_AUTH_UNAVAILABLE`로 거부하고 통과시키지 않는다. SDK는 로컬 스냅샷 캐시로 버틴다. 잘못된 `mode` 값은 enum 바인딩 실패로 기동이 중단되어 오타가 조용히 PERMISSIVE로 동작하지 못한다.
@@ -219,7 +219,7 @@ flowchart TB
   - **감사 폭주 방지:** 인증 실패·범위 불일치 감사 로그는 출처당 분당 1건으로 제한하고 추적 항목은 1만 개 상한을 둔다(스캐닝 트래픽이 감사 테이블·메모리를 채우지 못함). 범위 불일치는 IP가 아니라 클라이언트(`sdk:<clientName>`) 단위로 제한한다. 키 없는 요청 기록은 `REQUIRES_NEW` 트랜잭션이라 기록 실패가 요청을 막지 않는다.
   - **누락 방지:** 모든 `/sync/**`·`/telemetry/**` 핸들러가 ENFORCE·키 없음에서 401이 되는지 전수 커버리지 테스트로 강제한다.
   - **키 노출 최소화:** DB에는 해시만 저장하고 원문은 발급·교체 응답에서만 반환하며, UI는 "저장했습니다"를 체크해야 모달을 닫을 수 있다. 로그·예외 메시지에는 키를 남기지 않는다.
-  - **SDK 측:** 키 미설정은 기동 시 WARN 1회(실패 아님), 설정 동기화·시크릿·배치 클라이언트는 401/403을 속도 제한된 ERROR 로그로, 텔레메트리는 버려진 배치마다 ERROR 로그(제한 없음)로 알리고 기존 재시도·캐시 동작은 유지한다. 인증 거부된 텔레메트리 배치는 재시도하지 않고 폐기한다.
+  - **SDK 측:** 키 미설정은 기동 시 WARN 1회(실패 아님), 설정 동기화·시크릿·배치 클라이언트는 401/403을 속도 제한된 ERROR 로그로, 텔레메트리도 폐기 건수를 누적해 1분에 1회 ERROR 로그로 알리고 기존 재시도·캐시 동작은 유지한다. 인증 거부된 텔레메트리 배치는 재시도하지 않고 폐기한다.
 
 ---
 
@@ -330,7 +330,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **215개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 177개, `daram-sdk-spring-boot-starter` 31개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **220개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 181개, `daram-sdk-spring-boot-starter` 32개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -363,7 +363,7 @@ flowchart TB
   14. `ProjectAdminControllerTest` (재인증 가드): 시도 횟수 원자적 예약(병렬 요청 포함), OTP 5회 실패 시 세션 무효화(423)·`REAUTH_OTP_LOCKOUT` 감사 / `ProjectAdminServiceTest`: 재사용 창(90초) 내 동일 OTP 거부
   15. `ApprovalRuleTest` / `ApprovalServiceRoleTest` (4-eyes 강화): 작성자·요청자 본인의 승인·반려 거부(대소문자 무시, SUPER_ADMIN 포함), `PENDING_APPROVAL` 외 상태 반려 거부, 재저장 시 `requestedBy` 초기화
   16. `SdkKeyServiceTest` / `SdkClientAuthFilterTest`(+`EnforceTest`·`UnavailableTest`) / `SdkScopeIsolationTest` / `SdkAuthAuditThrottleTest` / `SdkEndpointAuthCoverageTest` (SDK 키 인증): 키 형식·해시 저장·원문 1회 반환, 유예 교체(두 키 모두 유효 → 만료 후 구 키 401)와 멱등 폐기, 인증이 동시 폐기·교체를 덮어쓰지 않음(lost update), PERMISSIVE의 키 없음 통과·집계 / ENFORCE의 401, 잘못된 키는 두 모드 모두 401, DB 장애 시 503 fail-closed, 감사 throttle·상한, 모든 SDK 핸들러의 ENFORCE·키 없음 401 전수 검사, 타 프로젝트 키의 스냅샷·시크릿(404)·하트비트·실행 보고·락·텔레메트리 접근 403/404, 빈 projectKey/envType 우회 차단
-  17. `SdkClientAdminControllerTest` (키 관리 API) 및 SDK 스타터 테스트: 비 SUPER_ADMIN 403, ARCHIVED 프로젝트 등록·교체 409, 중복 409, 프로젝트 영구 삭제 시 SDK 행 정리, 운영자 읽기 전용 조회, 4개 `RestClient` 모두 헤더 부착, 401/403 시 텔레메트리 배치 폐기·ERROR 로그, 키 미설정 WARN 1회
+  17. `SdkClientAdminControllerTest` (키 관리 API) 및 SDK 스타터 테스트: 비 SUPER_ADMIN 403, ARCHIVED 프로젝트 등록·교체 409, 중복 409, 프로젝트 영구 삭제 시 SDK 행 정리, 운영자 읽기 전용 조회, 4개 `RestClient` 모두 헤더 부착, 401/403 시 텔레메트리 배치 폐기·ERROR 로그, 키 미설정 WARN 1회, 폐기 이름 재등록, 키 없는 요청 7일 정리
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.

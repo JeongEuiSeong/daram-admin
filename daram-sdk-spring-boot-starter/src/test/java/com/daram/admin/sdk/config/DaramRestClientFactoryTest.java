@@ -134,9 +134,23 @@ class DaramRestClientFactoryTest {
             publisher.scheduledFlush();
             publisher.flushAndShutdown();
             assertThat(ingestCalls.get()).as("no resend after " + status).isEqualTo(1);
-            assertThat(output.getAll()).contains("count=2").contains("status=" + status);
+            assertThat(output.getAll()).contains("droppedSinceLastLog=2").contains("status=" + status);
         }
         assertThat(output.getAll()).contains("ERROR");
+    }
+
+    @Test
+    void telemetryDropErrorIsRateLimitedToOncePerMinute(CapturedOutput output) throws IOException {
+        ingestStatus = 403;
+        HttpTelemetryPublisher publisher = new HttpTelemetryPublisher(props(SECRET_KEY), new DaramRestClientFactory());
+        for (int i = 0; i < 3; i++) {
+            publisher.publish(new TelemetryRecord());
+            publisher.scheduledFlush();
+        }
+        assertThat(ingestCalls.get()).as("every batch still dropped, never resent").isEqualTo(3);
+        String all = output.getAll();
+        assertThat(all.split("Management server rejected SDK request", -1).length - 1).isEqualTo(1);
+        assertThat(all).contains("droppedSinceLastLog=1").doesNotContain(SECRET_KEY);
     }
 
     @Test

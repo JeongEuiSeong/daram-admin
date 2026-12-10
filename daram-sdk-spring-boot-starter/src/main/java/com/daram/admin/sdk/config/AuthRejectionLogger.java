@@ -16,6 +16,7 @@ public class AuthRejectionLogger {
 
     private final Logger log;
     private final AtomicLong lastLoggedNanos = new AtomicLong();
+    private final AtomicLong pendingDropped = new AtomicLong();
     private volatile boolean everLogged = false;
 
     public AuthRejectionLogger(Logger log) {
@@ -24,6 +25,15 @@ public class AuthRejectionLogger {
 
     /** @return 401/403 거부였으면 true (로그 억제 여부와 무관) */
     public boolean report(String call, Throwable e) {
+        return report(call, e, 0);
+    }
+
+    /**
+     * 401/403 거부를 보고하며, 폐기된 레코드 수를 누적했다가 다음 로그 출력 시 마지막 출력 이후의 누적 건수를 함께 남긴다.
+     *
+     * @return 401/403 거부였으면 true (로그 억제 여부와 무관)
+     */
+    public boolean report(String call, Throwable e, int droppedCount) {
         if (!(e instanceof RestClientResponseException re)) {
             return false;
         }
@@ -31,12 +41,21 @@ public class AuthRejectionLogger {
         if (status != 401 && status != 403) {
             return false;
         }
+        if (droppedCount > 0) {
+            pendingDropped.addAndGet(droppedCount);
+        }
         long now = System.nanoTime();
         long last = lastLoggedNanos.get();
         if ((!everLogged || now - last >= INTERVAL_NANOS) && lastLoggedNanos.compareAndSet(last, now)) {
             everLogged = true;
-            log.error("Management server rejected SDK request (call={}, status={}). "
-                    + "daram.sdk.client-key 설정을 확인하세요.", call, status);
+            long dropped = pendingDropped.getAndSet(0);
+            if (dropped > 0) {
+                log.error("Management server rejected SDK request (call={}, status={}, droppedSinceLastLog={}). "
+                        + "daram.sdk.client-key 설정을 확인하세요.", call, status, dropped);
+            } else {
+                log.error("Management server rejected SDK request (call={}, status={}). "
+                        + "daram.sdk.client-key 설정을 확인하세요.", call, status);
+            }
         }
         return true;
     }

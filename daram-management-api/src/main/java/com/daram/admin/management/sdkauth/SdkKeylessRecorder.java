@@ -25,7 +25,8 @@ public class SdkKeylessRecorder {
     private final SdkKeylessRequestRepository repository;
     private final Clock clock;
     private final TransactionTemplate requiresNew;
-    private final RateGate gate = new RateGate(Duration.ofMinutes(1), MAX_ENTRIES);
+    private final RateGate gate = new RateGate(Duration.ofMinutes(1), MAX_ENTRIES,
+            "keyless recorder saturated; new sources not recorded");
 
     public SdkKeylessRecorder(SdkKeylessRequestRepository repository, Clock clock,
                               PlatformTransactionManager txManager) {

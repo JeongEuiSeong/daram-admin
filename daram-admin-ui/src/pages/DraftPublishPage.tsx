@@ -52,7 +52,9 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
   }, [projectKey, envType]);
 
   // 요청자(작성자) 본인은 승인/반려할 수 없다 (4-eyes 원칙)
-  const isRequester = !!draft && (draft.createdBy === currentUsername || draft.requestedBy === currentUsername);
+  const sameUser = (a?: string | null, b?: string | null) =>
+    !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  const isRequester = !!draft && (sameUser(draft.createdBy, currentUsername) || sameUser(draft.requestedBy, currentUsername));
 
   const handleValidate = async () => {
     setActionMsg(null);

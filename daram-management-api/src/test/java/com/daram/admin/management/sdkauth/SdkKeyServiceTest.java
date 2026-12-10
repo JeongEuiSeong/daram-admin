@@ -164,6 +164,34 @@ class SdkKeyServiceTest {
     }
 
     @Test
+    void reRegisterRevokedNameRevivesClientWithNewKey() {
+        IssuedKey first = service.createClient(PROJECT, EnvironmentType.DEV, "revive-client", "tester");
+        service.revoke(first.clientId(), "tester");
+        em.flush();
+
+        IssuedKey second = service.createClient(PROJECT, EnvironmentType.DEV, "revive-client", "admin2");
+
+        assertThat(second.clientId()).isEqualTo(first.clientId());
+        assertThat(second.rawKey()).isNotEqualTo(first.rawKey());
+        em.flush();
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM sdk_clients WHERE id = ?", first.clientId());
+        assertThat(row.get("STATUS")).isEqualTo("ACTIVE");
+        assertThat(row.get("REVOKED_BY")).isNull();
+        assertThat(row.get("REVOKED_AT")).isNull();
+        assertThat(service.authenticate(first.rawKey())).isEmpty();
+        assertThat(service.authenticate(second.rawKey())).isPresent();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sdk_client_keys WHERE client_id = ? AND status = 'ACTIVE'",
+                Long.class, first.clientId())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sdk_client_keys WHERE client_id = ? AND status = 'REVOKED'",
+                Long.class, first.clientId())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE action = 'SDK_CLIENT_CREATE'",
+                Long.class)).isEqualTo(2L);
+        // 되살린 뒤 다시 만들면 ACTIVE 중복
+        assertThatThrownBy(() -> service.createClient(PROJECT, EnvironmentType.DEV, "revive-client", "tester"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void revokeInvalidatesAllKeys() {
         IssuedKey oldKey = service.createClient(PROJECT, EnvironmentType.DEV, "revoke-client", "tester");
         IssuedKey newKey = service.rotate(oldKey.clientId(), 24, "tester");

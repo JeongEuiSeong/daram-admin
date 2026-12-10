@@ -50,13 +50,26 @@ public class SdkKeyService {
         }
         assertNotArchived(projectRepository.findByProjectKey(projectKey)
                 .orElseThrow(() -> new IllegalArgumentException("project not found: " + projectKey)));
-        if (clientRepository.existsByProjectKeyAndEnvTypeAndClientName(projectKey, envType, clientName)) {
-            throw new IllegalStateException("SDK client already exists: " + clientName);
-        }
         Instant now = Instant.now(clock);
-        SdkClientEntity client = clientRepository.saveAndFlush(SdkClientEntity.builder()
-                .projectKey(projectKey).envType(envType).clientName(clientName)
-                .status(SdkClientStatus.ACTIVE).createdBy(actor).createdAt(now).build());
+        SdkClientEntity client;
+        Optional<SdkClientEntity> existing = clientRepository
+                .findByProjectKeyAndEnvTypeAndClientName(projectKey, envType, clientName);
+        if (existing.isPresent()) {
+            // 폐기된 이름은 같은 행을 되살려(재등록) 새 키를 발급한다. ACTIVE 면 중복.
+            client = clientRepository.findByIdForUpdate(existing.get().getId())
+                    .orElseThrow(() -> new IllegalStateException("SDK client already exists: " + clientName));
+            if (client.getStatus() != SdkClientStatus.REVOKED) {
+                throw new IllegalStateException("SDK client already exists: " + clientName);
+            }
+            client.setStatus(SdkClientStatus.ACTIVE);
+            client.setRevokedBy(null);
+            client.setRevokedAt(null);
+            clientRepository.saveAndFlush(client);
+        } else {
+            client = clientRepository.saveAndFlush(SdkClientEntity.builder()
+                    .projectKey(projectKey).envType(envType).clientName(clientName)
+                    .status(SdkClientStatus.ACTIVE).createdBy(actor).createdAt(now).build());
+        }
         IssuedKey issued = issueKey(client, actor, now);
         auditLogService.log("SDK_CLIENT_CREATE", "SdkClient", String.valueOf(client.getId()), actor,
                 detail(clientName, issued.keyPrefix()));

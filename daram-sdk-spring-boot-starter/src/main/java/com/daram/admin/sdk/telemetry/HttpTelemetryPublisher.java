@@ -1,5 +1,6 @@
 package com.daram.admin.sdk.telemetry;
 
+import com.daram.admin.sdk.config.AuthRejectionLogger;
 import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
 import jakarta.annotation.PreDestroy;
@@ -27,6 +28,7 @@ public class HttpTelemetryPublisher implements TelemetryPublisher {
 
     private final RestClient restClient;
     private final DaramSdkProperties properties;
+    private final AuthRejectionLogger authRejectionLogger = new AuthRejectionLogger(log);
     private final ConcurrentLinkedQueue<TelemetryRecord> buffer = new ConcurrentLinkedQueue<>();
 
     public HttpTelemetryPublisher(DaramSdkProperties properties) {
@@ -95,8 +97,8 @@ public class HttpTelemetryPublisher implements TelemetryPublisher {
             int status = e.getStatusCode().value();
             if (status == 401 || status == 403) {
                 // 인증/인가 거부: 재시도해도 동일하게 거부되므로 배치를 폐기하고 재큐잉하지 않는다.
-                log.error("Telemetry batch dropped: rejected by management server (count={}, status={}). "
-                        + "daram.sdk.client-key 설정을 확인하세요.", batch.size(), status);
+                // 3초 주기로 ERROR 가 쏟아지지 않도록 1분 1회로 제한하고, 그 사이 폐기 건수를 누적해 함께 출력한다.
+                authRejectionLogger.report("telemetry-ingest", e, batch.size());
             } else {
                 log.debug("Telemetry HTTP ingestion failed: status={}", status);
             }

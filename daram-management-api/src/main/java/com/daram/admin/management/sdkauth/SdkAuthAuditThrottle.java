@@ -26,7 +26,8 @@ public class SdkAuthAuditThrottle {
 
     SdkAuthAuditThrottle(Clock clock, int maxEntries) {
         this.clock = clock;
-        this.gate = new RateGate(Duration.ofMinutes(1), maxEntries);
+        this.gate = new RateGate(Duration.ofMinutes(1), maxEntries,
+                "sdk auth audit throttle saturated; new sources not audited");
     }
 
     public boolean shouldAudit(String action, String sourceKey) {
