@@ -187,7 +187,9 @@ class ApprovalServiceRoleTest {
     @Test
     @DisplayName("재저장하면 요청자가 초기화되고 DRAFT로 돌아간다")
     void resaveClearsRequestedBy() {
-        draftService.saveOrUpdateDraft(KEY, ENV, snapshot(), "operator1");
+        authoredBy("op1", "op2");
+        assertThat(draftService.getDraft(KEY, ENV).getRequestedBy()).isEqualTo("op2");
+        draftService.saveOrUpdateDraft(KEY, ENV, snapshot(), "op1");
         var draft = draftService.getDraft(KEY, ENV);
         assertThat(draft.getRequestedBy()).isNull();
         assertThat(draft.getStatus()).isEqualTo(DraftStatus.DRAFT);
