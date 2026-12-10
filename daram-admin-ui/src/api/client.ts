@@ -7,7 +7,10 @@ import {
   SecretItem,
   SnapshotEntity,
   ApiCallRecord,
-  AuditLog
+  AuditLog,
+  SdkClientList,
+  SdkClientMemberView,
+  SdkIssuedKey
 } from '../types';
 
 const API_BASE = '/api/v1';
@@ -621,4 +624,49 @@ export async function lookupUser(projectKey: string, username: string): Promise<
     { credentials: 'include' }
   );
   return jsonOrThrow(res, '사용자를 찾을 수 없습니다.');
+}
+
+// --- SDK 클라이언트 관리 (서비스별 API 키) ---
+async function sdkJsonOrThrow<T>(res: Response, fallback: string): Promise<T> {
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const msg = err.message || fallback;
+    throw new ApiError(res.status, err.code ? `${msg} (${err.code})` : msg);
+  }
+  return res.json();
+}
+
+const sdkBase = (projectKey: string) => `${API_BASE}/admin/projects/${encodeURIComponent(projectKey)}/sdk-clients`;
+
+export async function fetchSdkClients(projectKey: string): Promise<SdkClientList> {
+  const res = await fetch(sdkBase(projectKey), { credentials: 'include' });
+  return sdkJsonOrThrow(res, 'SDK 클라이언트 목록 조회 실패');
+}
+
+export async function createSdkClient(
+  projectKey: string,
+  data: { envType: EnvironmentType; clientName: string }
+): Promise<SdkIssuedKey> {
+  const res = await fetch(sdkBase(projectKey), jsonInit('POST', data));
+  return sdkJsonOrThrow(res, 'SDK 클라이언트 등록 실패');
+}
+
+export async function rotateSdkClientKey(projectKey: string, clientId: number, graceHours?: number): Promise<SdkIssuedKey> {
+  const res = await fetch(
+    `${sdkBase(projectKey)}/${clientId}/rotate`,
+    jsonInit('POST', graceHours === undefined ? undefined : { graceHours })
+  );
+  return sdkJsonOrThrow(res, '키 교체 실패');
+}
+
+export async function revokeSdkClient(projectKey: string, clientId: number): Promise<{ success: boolean }> {
+  const res = await fetch(`${sdkBase(projectKey)}/${clientId}/revoke`, jsonInit('POST'));
+  return sdkJsonOrThrow(res, 'SDK 클라이언트 폐기 실패');
+}
+
+/** 프로젝트 멤버(VIEWER+)용 읽기 전용 목록. 권한 없음(403)은 ApiError로 전달된다. */
+export async function fetchProjectSdkClients(projectKey: string): Promise<SdkClientMemberView[]> {
+  const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectKey)}/sdk-clients`, { credentials: 'include' });
+  const data = await sdkJsonOrThrow<SdkClientMemberView[]>(res, 'SDK 클라이언트 조회 실패');
+  return Array.isArray(data) ? data : [];
 }

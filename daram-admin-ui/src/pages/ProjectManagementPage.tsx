@@ -10,7 +10,8 @@ import {
   updateProject,
 } from '../api/client';
 import { ProjectDeleteWizard } from '../components/ProjectDeleteWizard';
-import { AlertTriangle, Archive, Check, FolderKanban, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { SdkClientPanel } from '../components/SdkClientPanel';
+import { AlertTriangle, Archive, Check, FolderKanban, KeyRound, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 
 interface Props {
   /** 프로젝트 목록 변경 후 헤더 선택기 갱신 */
@@ -47,6 +48,7 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
   const [saving, setSaving] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
+  const [sdkTarget, setSdkTarget] = useState<ProjectSummary | null>(null);
 
   const handleError = (e: any) => {
     if (e instanceof ApiError && e.status === 401) {
@@ -237,6 +239,13 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
                   <td className="px-6 py-4">
                     <div className="flex items-center justify-end gap-1.5">
                       <button
+                        onClick={() => setSdkTarget(p)}
+                        className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg"
+                        title="SDK 클라이언트"
+                      >
+                        <KeyRound size={14} />
+                      </button>
+                      <button
                         onClick={() => openEdit(p)}
                         className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg"
                         title="수정"
@@ -362,6 +371,15 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
             </form>
           </div>
         </div>
+      )}
+
+      {sdkTarget && (
+        <SdkClientPanel
+          projectKey={sdkTarget.projectKey}
+          archived={sdkTarget.status === 'ARCHIVED'}
+          onClose={() => setSdkTarget(null)}
+          onSessionLost={onSessionLost}
+        />
       )}
 
       {deleteTarget && (

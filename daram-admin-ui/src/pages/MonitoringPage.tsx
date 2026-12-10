@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ApiCallRecord, EnvironmentType } from '../types';
-import { fetchCallRecords, fetchPayload } from '../api/client';
+import { ApiCallRecord, EnvironmentType, SdkClientMemberView } from '../types';
+import { fetchCallRecords, fetchPayload, fetchProjectSdkClients } from '../api/client';
 import { Activity, CheckCircle, AlertTriangle, Eye, ShieldAlert } from 'lucide-react';
 
 interface MonitoringProps {
@@ -13,6 +13,20 @@ export const MonitoringPage: React.FC<MonitoringProps> = ({ projectKey, envType 
   const [loading, setLoading] = useState(true);
   const [selectedPayload, setSelectedPayload] = useState<any>(null);
   const [payloadModal, setPayloadModal] = useState(false);
+
+  const [sdkClients, setSdkClients] = useState<SdkClientMemberView[]>([]);
+
+  // 권한 없음(403) 등 실패는 배너 없이 빈 상태로 조용히 처리한다.
+  useEffect(() => {
+    let cancelled = false;
+    setSdkClients([]);
+    fetchProjectSdkClients(projectKey)
+      .then((list) => !cancelled && setSdkClients(list))
+      .catch(() => !cancelled && setSdkClients([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [projectKey]);
 
   useEffect(() => {
     setLoading(true);
@@ -96,6 +110,42 @@ export const MonitoringPage: React.FC<MonitoringProps> = ({ projectKey, envType 
             )}
           </tbody>
         </table>
+      </div>
+
+      <div className="space-y-2">
+        <h3 className="text-sm font-bold text-slate-900">SDK 클라이언트</h3>
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+              <tr>
+                <th className="px-6 py-3">이름</th>
+                <th className="px-6 py-3">Env</th>
+                <th className="px-6 py-3">상태</th>
+                <th className="px-6 py-3">마지막 사용</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-slate-700">
+              {sdkClients.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-6 text-center text-slate-400">
+                    표시할 SDK 클라이언트가 없습니다.
+                  </td>
+                </tr>
+              ) : (
+                sdkClients.map((c) => (
+                  <tr key={`${c.envType}-${c.clientName}`} className="hover:bg-slate-50">
+                    <td className="px-6 py-3 font-mono font-bold text-slate-900">{c.clientName}</td>
+                    <td className="px-6 py-3 font-mono">{c.envType}</td>
+                    <td className="px-6 py-3">{c.status}</td>
+                    <td className="px-6 py-3 font-mono text-[11px] text-slate-500">
+                      {c.lastUsedAt ? new Date(c.lastUsedAt).toLocaleString('ko-KR') : '-'}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Payload Modal */}

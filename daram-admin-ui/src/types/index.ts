@@ -311,3 +311,50 @@ export interface CronPreviewResponse {
   message: string;
   nextExecutionTimes: string[];
 }
+
+// --- SDK 클라이언트 (서비스별 API 키 인증) ---
+export interface SdkClientKey {
+  keyPrefix: string;
+  status: string;
+  expiresAt?: string | null;
+  lastUsedAt?: string | null;
+}
+
+export interface SdkClient {
+  id: number;
+  envType: EnvironmentType;
+  clientName: string;
+  status: string;
+  keys: SdkClientKey[];
+  lastUsedAt?: string | null;
+  createdAt: string;
+}
+
+export interface SdkKeylessEntry {
+  envType: string;
+  instanceId?: string | null;
+  pathGroup?: string | null;
+  lastSeenAt: string;
+  hitCount: number;
+}
+
+export interface SdkClientList {
+  clients: SdkClient[];
+  keyless: SdkKeylessEntry[];
+}
+
+/** 발급/교체 응답. rawKey는 이 응답에서 단 한 번만 제공된다. */
+export interface SdkIssuedKey {
+  clientId: number;
+  clientName: string;
+  keyPrefix: string;
+  rawKey: string;
+}
+
+/** 멤버용 읽기 전용 목록 항목 */
+export interface SdkClientMemberView {
+  envType: EnvironmentType;
+  clientName: string;
+  status: string;
+  lastUsedAt?: string | null;
+}
