@@ -1,0 +1,185 @@
+package com.daram.admin.management.sdkauth;
+
+import com.daram.admin.common.enums.EnvironmentType;
+import com.daram.admin.management.audit.AuditLogService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** SDK 클라이언트 키 발급/교체/폐기/검증. 원문 키는 발급·교체 응답에만 존재하며 저장·로그에 남기지 않는다. */
+@Service
+@RequiredArgsConstructor
+public class SdkKeyService {
+
+    private static final Pattern NAME = Pattern.compile("^[a-z0-9-]{3,48}$");
+    private static final Pattern KEY = Pattern.compile("^dk_([A-Za-z0-9]{8})_([A-Za-z0-9]{32})$");
+    private static final String ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    private static final int PREFIX_LEN = 8;
+    private static final int SECRET_LEN = 32;
+    private static final int MIN_GRACE_HOURS = 1;
+    private static final int MAX_GRACE_HOURS = 168;
+    private static final Duration LAST_USED_INTERVAL = Duration.ofMinutes(1);
+
+    private final SdkClientRepository clientRepository;
+    private final SdkClientKeyRepository keyRepository;
+    private final AuditLogService auditLogService;
+    private final Clock clock;
+
+    private final SecureRandom random = new SecureRandom();
+
+    @Transactional
+    public IssuedKey createClient(String projectKey, EnvironmentType envType, String clientName, String actor) {
+        if (clientName == null || !NAME.matcher(clientName).matches()) {
+            throw new IllegalArgumentException("clientName must match [a-z0-9-]{3,48}");
+        }
+        if (clientRepository.existsByProjectKeyAndEnvTypeAndClientName(projectKey, envType, clientName)) {
+            throw new IllegalStateException("SDK client already exists: " + clientName);
+        }
+        Instant now = Instant.now(clock);
+        SdkClientEntity client = clientRepository.saveAndFlush(SdkClientEntity.builder()
+                .projectKey(projectKey).envType(envType).clientName(clientName)
+                .status(SdkClientStatus.ACTIVE).createdBy(actor).createdAt(now).build());
+        IssuedKey issued = issueKey(client, actor, now);
+        auditLogService.log("SDK_CLIENT_CREATE", "SdkClient", String.valueOf(client.getId()), actor,
+                detail(clientName, issued.keyPrefix()));
+        return issued;
+    }
+
+    @Transactional
+    public IssuedKey rotate(Long clientId, int graceHours, String actor) {
+        if (graceHours < MIN_GRACE_HOURS || graceHours > MAX_GRACE_HOURS) {
+            throw new IllegalArgumentException("graceHours must be between 1 and 168");
+        }
+        SdkClientEntity client = clientRepository.findByIdForUpdate(clientId)
+                .orElseThrow(() -> new IllegalArgumentException("SDK client not found: " + clientId));
+        if (client.getStatus() == SdkClientStatus.REVOKED) {
+            throw new IllegalStateException("SDK client is revoked: " + clientId);
+        }
+        Instant now = Instant.now(clock);
+        Instant expiresAt = now.plus(Duration.ofHours(graceHours));
+        for (SdkClientKeyEntity key : keyRepository.findByClientId(clientId)) {
+            if (key.getStatus() == SdkKeyStatus.ACTIVE) {
+                key.setStatus(SdkKeyStatus.RETIRING);
+                key.setExpiresAt(expiresAt);
+            }
+        }
+        keyRepository.flush();
+        IssuedKey issued = issueKey(client, actor, now);
+        auditLogService.log("SDK_KEY_ROTATE", "SdkClient", String.valueOf(clientId), actor,
+                detail(client.getClientName(), issued.keyPrefix()));
+        return issued;
+    }
+
+    @Transactional
+    public void revoke(Long clientId, String actor) {
+        SdkClientEntity client = clientRepository.findByIdForUpdate(clientId)
+                .orElseThrow(() -> new IllegalArgumentException("SDK client not found: " + clientId));
+        Instant now = Instant.now(clock);
+        String lastPrefix = null;
+        for (SdkClientKeyEntity key : keyRepository.findByClientId(clientId)) {
+            if (key.getStatus() != SdkKeyStatus.REVOKED) {
+                key.setStatus(SdkKeyStatus.REVOKED);
+                key.setExpiresAt(null);
+            }
+            lastPrefix = key.getKeyPrefix();
+        }
+        if (client.getStatus() != SdkClientStatus.REVOKED) {
+            client.setStatus(SdkClientStatus.REVOKED);
+            client.setRevokedBy(actor);
+            client.setRevokedAt(now);
+        }
+        auditLogService.log("SDK_CLIENT_REVOKE", "SdkClient", String.valueOf(clientId), actor,
+                detail(client.getClientName(), lastPrefix));
+    }
+
+    @Transactional
+    public Optional<SdkPrincipal> authenticate(String rawKey) {
+        if (rawKey == null) {
+            return Optional.empty();
+        }
+        Matcher m = KEY.matcher(rawKey);
+        if (!m.matches()) {
+            return Optional.empty();
+        }
+        Optional<SdkClientKeyEntity> found = keyRepository.findByKeyPrefix(m.group(1));
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        SdkClientKeyEntity key = found.get();
+        boolean hashMatches = MessageDigest.isEqual(
+                key.getKeyHash().getBytes(StandardCharsets.UTF_8), sha256Hex(rawKey).getBytes(StandardCharsets.UTF_8));
+        if (!hashMatches || key.getStatus() == SdkKeyStatus.REVOKED) {
+            return Optional.empty();
+        }
+        Instant now = Instant.now(clock);
+        if (key.getStatus() == SdkKeyStatus.RETIRING
+                && (key.getExpiresAt() == null || !now.isBefore(key.getExpiresAt()))) {
+            key.setStatus(SdkKeyStatus.REVOKED);
+            keyRepository.save(key);
+            return Optional.empty();
+        }
+        Optional<SdkClientEntity> clientOpt = clientRepository.findById(key.getClientId());
+        if (clientOpt.isEmpty() || clientOpt.get().getStatus() != SdkClientStatus.ACTIVE) {
+            return Optional.empty();
+        }
+        SdkClientEntity client = clientOpt.get();
+        if (stale(key.getLastUsedAt(), now)) {
+            key.setLastUsedAt(now);
+        }
+        if (stale(client.getLastUsedAt(), now)) {
+            client.setLastUsedAt(now);
+        }
+        return Optional.of(new SdkPrincipal(client.getId(), client.getClientName(),
+                client.getProjectKey(), client.getEnvType()));
+    }
+
+    private boolean stale(Instant lastUsed, Instant now) {
+        return lastUsed == null || !now.isBefore(lastUsed.plus(LAST_USED_INTERVAL));
+    }
+
+    private IssuedKey issueKey(SdkClientEntity client, String actor, Instant now) {
+        String prefix;
+        do {
+            prefix = randomString(PREFIX_LEN);
+        } while (keyRepository.findByKeyPrefix(prefix).isPresent());
+        String rawKey = "dk_" + prefix + "_" + randomString(SECRET_LEN);
+        keyRepository.saveAndFlush(SdkClientKeyEntity.builder()
+                .clientId(client.getId()).keyPrefix(prefix).keyHash(sha256Hex(rawKey))
+                .status(SdkKeyStatus.ACTIVE).createdBy(actor).createdAt(now).build());
+        return new IssuedKey(client.getId(), client.getClientName(), prefix, rawKey);
+    }
+
+    private String randomString(int len) {
+        StringBuilder sb = new StringBuilder(len);
+        for (int i = 0; i < len; i++) {
+            sb.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
+        }
+        return sb.toString();
+    }
+
+    private static String sha256Hex(String s) {
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private static String detail(String clientName, String keyPrefix) {
+        return "{\"clientName\":\"" + clientName + "\",\"keyPrefix\":"
+                + (keyPrefix == null ? "null" : "\"" + keyPrefix + "\"") + "}";
+    }
+}

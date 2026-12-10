@@ -70,6 +70,9 @@ public class BatchJobExecutionEntity {
     @Column(name = "metrics_json", columnDefinition = "TEXT")
     private String metricsJson;
 
+    @Column(name = "client_name", length = 48)
+    private String clientName;
+
     @Column(name = "started_at", nullable = false)
     @Builder.Default
     private Instant startedAt = Instant.now();

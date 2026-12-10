@@ -39,6 +39,9 @@ public class RuntimeInstanceEntity {
     @Builder.Default
     private String status = "ACTIVE";
 
+    @Column(name = "client_name", length = 48)
+    private String clientName;
+
     @Column(name = "last_heartbeat_at", nullable = false)
     @Builder.Default
     private Instant lastHeartbeatAt = Instant.now();
