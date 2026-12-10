@@ -3,9 +3,11 @@ package com.daram.admin.sdk.sync;
 import com.daram.admin.common.enums.EnvironmentType;
 import com.daram.admin.common.model.ConfigurationSnapshot;
 import com.daram.admin.sdk.cache.LocalSnapshotStore;
+import com.daram.admin.sdk.config.AuthRejectionLogger;
 import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -23,11 +25,13 @@ public class ConfigurationSyncClient {
     private final LocalSnapshotStore snapshotStore;
     private final DaramSdkProperties properties;
     private final String instanceId;
+    private final AuthRejectionLogger authRejectionLogger = new AuthRejectionLogger(log);
 
     public ConfigurationSyncClient(LocalSnapshotStore snapshotStore, DaramSdkProperties properties) {
         this(snapshotStore, properties, new DaramRestClientFactory());
     }
 
+    @Autowired
     public ConfigurationSyncClient(LocalSnapshotStore snapshotStore, DaramSdkProperties properties,
                                    DaramRestClientFactory restClientFactory) {
         this.snapshotStore = snapshotStore;
@@ -66,6 +70,7 @@ public class ConfigurationSyncClient {
                 syncSnapshot();
             }
         } catch (Exception e) {
+            authRejectionLogger.report("sync/version", e);
             log.debug("Polling failed (server might be down, using local cache): {}", e.getMessage());
         }
     }
@@ -85,6 +90,7 @@ public class ConfigurationSyncClient {
                 snapshotStore.update(remoteSnapshot);
             }
         } catch (Exception e) {
+            authRejectionLogger.report("sync/snapshot", e);
             log.warn("Failed to sync snapshot from Management Plane: {}. Using existing cache.", e.getMessage());
         }
     }
@@ -100,6 +106,7 @@ public class ConfigurationSyncClient {
                     .retrieve()
                     .toBodilessEntity();
         } catch (Exception e) {
+            authRejectionLogger.report("sync/heartbeat", e);
             log.debug("Heartbeat failed: {}", e.getMessage());
         }
     }

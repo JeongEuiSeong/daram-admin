@@ -2,9 +2,11 @@ package com.daram.admin.sdk.batch;
 
 import com.daram.admin.common.enums.EnvironmentType;
 import com.daram.admin.common.model.*;
+import com.daram.admin.sdk.config.AuthRejectionLogger;
 import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.web.client.RestClient;
 
@@ -20,11 +22,13 @@ public class DaramBatchClient {
 
     private final RestClient restClient;
     private final DaramSdkProperties properties;
+    private final AuthRejectionLogger authRejectionLogger = new AuthRejectionLogger(log);
 
     public DaramBatchClient(DaramSdkProperties properties) {
         this(properties, new DaramRestClientFactory());
     }
 
+    @Autowired
     public DaramBatchClient(DaramSdkProperties properties, DaramRestClientFactory restClientFactory) {
         this.properties = properties;
         this.restClient = restClientFactory.create(properties);
@@ -44,6 +48,7 @@ public class DaramBatchClient {
                     .retrieve()
                     .toBodilessEntity();
         } catch (Exception e) {
+            authRejectionLogger.report("batch/register", e);
             log.debug("[Daram Batch] Failed to register handlers: {}", e.getMessage());
         }
     }
@@ -60,6 +65,7 @@ public class DaramBatchClient {
                     .body(new ParameterizedTypeReference<>() {});
             return list != null ? list : Collections.emptyList();
         } catch (Exception e) {
+            authRejectionLogger.report("batch/configs", e);
             log.debug("[Daram Batch] Failed to fetch batch configs: {}", e.getMessage());
             return null; // null은 통신 실패를 의미 (로컬 캐시 유지)
         }
@@ -83,6 +89,7 @@ public class DaramBatchClient {
                     .body(new ParameterizedTypeReference<>() {});
             return list != null ? list : Collections.emptyList();
         } catch (Exception e) {
+            authRejectionLogger.report("batch/commands/claim", e);
             log.debug("[Daram Batch] Failed to claim commands: {}", e.getMessage());
             return Collections.emptyList();
         }
@@ -96,6 +103,7 @@ public class DaramBatchClient {
                     .retrieve()
                     .toBodilessEntity();
         } catch (Exception e) {
+            authRejectionLogger.report("batch/executions/report", e);
             log.warn("[Daram Batch] Failed to report execution status ({}): {}", report.getExecutionId(), e.getMessage());
         }
     }
@@ -114,6 +122,7 @@ public class DaramBatchClient {
                     .body(BatchLockResponse.class);
             return resp != null ? resp : BatchLockResponse.builder().acquired(false).lockKey(lockKey).build();
         } catch (Exception e) {
+            authRejectionLogger.report("batch/locks/acquire", e);
             log.warn("[Daram Batch] Lock acquire request failed for lockKey={}: {}", lockKey, e.getMessage());
             return BatchLockResponse.builder().acquired(false).lockKey(lockKey).ownerInstanceId("UNREACHABLE").build();
         }
@@ -132,6 +141,7 @@ public class DaramBatchClient {
                     .retrieve()
                     .toBodilessEntity();
         } catch (Exception e) {
+            authRejectionLogger.report("batch/locks/release", e);
             log.debug("[Daram Batch] Failed to release lock {}: {}", lockKey, e.getMessage());
         }
     }

@@ -4,6 +4,7 @@ import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -32,6 +33,7 @@ public class HttpTelemetryPublisher implements TelemetryPublisher {
         this(properties, new DaramRestClientFactory());
     }
 
+    @Autowired
     public HttpTelemetryPublisher(DaramSdkProperties properties, DaramRestClientFactory restClientFactory) {
         this.properties = properties;
         this.restClient = restClientFactory.create(properties);

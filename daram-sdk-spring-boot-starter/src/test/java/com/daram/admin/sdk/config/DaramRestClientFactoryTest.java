@@ -20,6 +20,7 @@ import org.springframework.web.client.RestClient;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,6 +38,7 @@ class DaramRestClientFactoryTest {
     private final Map<String, String> headerByPath = new ConcurrentHashMap<>();
     private final AtomicInteger ingestCalls = new AtomicInteger();
     private volatile int ingestStatus = 200;
+    private volatile int otherStatus = 200;
 
     @BeforeEach
     void start() throws IOException {
@@ -50,6 +52,9 @@ class DaramRestClientFactoryTest {
             if (path.equals("/api/v1/telemetry/ingest")) {
                 ingestCalls.incrementAndGet();
                 status = ingestStatus;
+                body = new byte[0];
+            } else if (otherStatus != 200) {
+                status = otherStatus;
                 body = new byte[0];
             } else if (path.contains("/configs") || path.contains("/claim")) {
                 body = "[]".getBytes();
@@ -144,14 +149,59 @@ class DaramRestClientFactoryTest {
     }
 
     @Test
+    void syncRejectedOn401LogsErrorAndKeepsCache(CapturedOutput output) throws IOException {
+        DaramSdkProperties p = props(SECRET_KEY);
+        LocalSnapshotStore store = new LocalSnapshotStore(p, mapper());
+        long before = store.getCurrentVersion();
+        otherStatus = 401;
+        ConfigurationSyncClient client = new ConfigurationSyncClient(store, p, new DaramRestClientFactory());
+        client.syncSnapshot();
+        client.pollVersion();
+        client.sendHeartbeat();
+        assertThat(store.getCurrentVersion()).isEqualTo(before);
+        assertThat(output.getAll()).contains("ERROR").contains("call=sync/snapshot").contains("status=401")
+                .contains("daram.sdk.client-key").doesNotContain(SECRET_KEY);
+        // rate-limited: one ERROR for three rejected calls
+        assertThat(output.getAll().split("Management server rejected SDK request", -1).length - 1).isEqualTo(1);
+    }
+
+    @Test
+    void secretAndBatchRejectedOn403LogError(CapturedOutput output) throws IOException {
+        DaramSdkProperties p = props(SECRET_KEY);
+        otherStatus = 403;
+        assertThat(new SdkSecretResolver(p, new DaramRestClientFactory()).resolve("ref-1")).isNull();
+        DaramBatchClient batch = new DaramBatchClient(p, new DaramRestClientFactory());
+        assertThat(batch.fetchBatchConfigs()).isNull();
+        assertThat(batch.claimCommands("i", List.of("job"))).isEmpty();
+        assertThat(output.getAll()).contains("call=sync/secret").contains("call=batch/configs").contains("status=403")
+                .doesNotContain(SECRET_KEY);
+    }
+
+    @Test
+    void nonAuthFailureDoesNotLogAuthError(CapturedOutput output) throws IOException {
+        otherStatus = 500;
+        new ConfigurationSyncClient(new LocalSnapshotStore(props(SECRET_KEY), mapper()), props(SECRET_KEY),
+                new DaramRestClientFactory()).sendHeartbeat();
+        assertThat(output.getAll()).doesNotContain("Management server rejected SDK request");
+    }
+
+    @Test
     void clientKeyNotLogged(CapturedOutput output) throws IOException {
         DaramSdkProperties p = props(SECRET_KEY);
         assertThat(p.toString()).doesNotContain(SECRET_KEY);
         ingestStatus = 403;
+        otherStatus = 401;
         HttpTelemetryPublisher publisher = new HttpTelemetryPublisher(p, new DaramRestClientFactory());
         publisher.publish(new TelemetryRecord());
         publisher.scheduledFlush();
-        new ConfigurationSyncClient(new LocalSnapshotStore(p, mapper()), p, new DaramRestClientFactory()).syncSnapshot();
+        ConfigurationSyncClient sync = new ConfigurationSyncClient(new LocalSnapshotStore(p, mapper()), p, new DaramRestClientFactory());
+        sync.syncSnapshot();
+        sync.pollVersion();
+        sync.sendHeartbeat();
+        new SdkSecretResolver(p, new DaramRestClientFactory()).resolve("ref-1");
+        DaramBatchClient batch = new DaramBatchClient(p, new DaramRestClientFactory());
+        batch.fetchBatchConfigs();
+        batch.registerHandlers("i", List.of("job"));
         assertThat(output.getAll()).doesNotContain(SECRET_KEY);
     }
 }
