@@ -29,13 +29,17 @@ class SdkEndpointAuthCoverageTest {
     @Autowired private MockMvc mvc;
     @Autowired @Qualifier("requestMappingHandlerMapping") private RequestMappingHandlerMapping mapping;
 
+    private static boolean isSdkPath(String pattern, String prefix) {
+        return pattern.equals(prefix) || pattern.startsWith(prefix + "/");
+    }
+
     @Test
     void everySdkHandlerRequiresKey() throws Exception {
         List<String> failures = new ArrayList<>();
         int checked = 0;
         for (RequestMappingInfo info : mapping.getHandlerMethods().keySet()) {
             for (String pattern : info.getPatternValues()) {
-                if (!pattern.startsWith("/api/v1/sync/") && !pattern.startsWith("/api/v1/telemetry/")) {
+                if (!isSdkPath(pattern, "/api/v1/sync") && !isSdkPath(pattern, "/api/v1/telemetry")) {
                     continue;
                 }
                 Set<RequestMethod> methods = info.getMethodsCondition().getMethods();

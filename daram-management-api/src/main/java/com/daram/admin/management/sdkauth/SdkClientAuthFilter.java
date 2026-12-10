@@ -6,7 +6,9 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.transaction.TransactionException;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -29,6 +31,7 @@ public class SdkClientAuthFilter extends OncePerRequestFilter {
     public static final String CLIENT_KEY_HEADER = "X-Daram-Client-Key";
     static final String ANONYMOUS_OPERATOR = "sdk:anonymous";
     static final String AUDIT_AUTH_FAILED = "SDK_AUTH_FAILED";
+    static final String WARN_KEYLESS = "SDK_KEYLESS_WARN";
 
     private static final String BEARER = "bearer ";
     private static final Pattern PREFIX = Pattern.compile("^dk_([A-Za-z0-9]{8})_");
@@ -67,7 +70,10 @@ public class SdkClientAuthFilter extends OncePerRequestFilter {
                 writeError(response, 401, "SDK_AUTH_REQUIRED", "SDK client key is required");
                 return;
             }
-            log.warn("[SDK 키 없음 - PERMISSIVE 통과] path={}, ip={}", request.getRequestURI(), request.getRemoteAddr());
+            String ip = String.valueOf(request.getRemoteAddr());
+            if (auditThrottle.shouldAudit(WARN_KEYLESS, ip)) {
+                log.warn("[SDK 키 없음 - PERMISSIVE 통과] path={}, ip={}", sanitize(request.getRequestURI()), ip);
+            }
             chain.doFilter(request, response);
             return;
         }
@@ -75,9 +81,15 @@ public class SdkClientAuthFilter extends OncePerRequestFilter {
         Optional<SdkPrincipal> principal;
         try {
             principal = keyService.authenticate(rawKey);
+        } catch (DataAccessException | TransactionException e) {
+            // 키 저장소 장애: fail-closed. 메시지는 남기지 않고 타입만 기록한다.
+            log.error("[SDK 키 저장소 장애] path={}, error={}", sanitize(request.getRequestURI()),
+                    e.getClass().getSimpleName());
+            writeError(response, 503, "SDK_AUTH_UNAVAILABLE", "SDK key store is unavailable");
+            return;
         } catch (RuntimeException e) {
-            // 키 저장소 장애: fail-closed. 예외 메시지에 키가 섞일 수 있으므로 타입만 기록한다.
-            log.error("[SDK 키 저장소 장애] path={}, error={}", request.getRequestURI(), e.getClass().getSimpleName());
+            // 예기치 못한 오류: fail-closed. authenticate 는 원문 키를 예외 메시지에 넣지 않으므로 스택트레이스를 남긴다.
+            log.error("[SDK 인증 처리 오류] path={}", sanitize(request.getRequestURI()), e);
             writeError(response, 503, "SDK_AUTH_UNAVAILABLE", "SDK key store is unavailable");
             return;
         }
@@ -88,6 +100,10 @@ public class SdkClientAuthFilter extends OncePerRequestFilter {
         }
         request.setAttribute(PRINCIPAL_ATTR, principal.get());
         chain.doFilter(request, response);
+    }
+
+    private static String sanitize(String s) {
+        return s == null ? null : s.replaceAll("[\\r\\n]", "_");
     }
 
     private static String extractKey(HttpServletRequest request) {

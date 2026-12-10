@@ -5,6 +5,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.mockito.AdditionalAnswers;
+import org.mockito.Mockito;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -21,6 +27,7 @@ class SdkKeylessRecorderTest {
     private static final Instant T0 = Instant.parse("2026-12-10T00:00:00Z");
 
     @Autowired private SdkKeylessRequestRepository repository;
+    @Autowired private PlatformTransactionManager txManager;
     private final AtomicReference<Instant> now = new AtomicReference<>(T0);
     private SdkKeylessRecorder recorder;
 
@@ -33,7 +40,7 @@ class SdkKeylessRecorderTest {
             @Override public Clock withZone(ZoneId zone) { return this; }
             @Override public Instant instant() { return now.get(); }
         };
-        recorder = new SdkKeylessRecorder(repository, clock);
+        recorder = new SdkKeylessRecorder(repository, clock, txManager);
     }
 
     @Test
@@ -70,5 +77,32 @@ class SdkKeylessRecorderTest {
         recorder.record("unknown", EnvironmentType.DEV, "i", "snapshot");
         recorder.record("sample-service", null, "i", "snapshot");
         assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void insertRaceInsideCallerTransactionDoesNotPoisonItAndStillBumps() {
+        repository.saveAndFlush(SdkKeylessRequestEntity.builder()
+                .projectKey("sample-service").envType(EnvironmentType.DEV).instanceId("race").pathGroup("snapshot")
+                .firstSeenAt(T0).lastSeenAt(T0).hitCount(1L).build());
+        // 첫 조회만 "없음"으로 속여 중복 삽입 경합(DataIntegrityViolation)을 재현한다.
+        SdkKeylessRequestRepository racing = Mockito.mock(SdkKeylessRequestRepository.class,
+                AdditionalAnswers.delegatesTo(repository));
+        AtomicInteger calls = new AtomicInteger();
+        Mockito.doAnswer(inv -> calls.getAndIncrement() == 0
+                        ? Optional.empty()
+                        : repository.findByProjectKeyAndEnvTypeAndInstanceIdAndPathGroup(
+                                inv.getArgument(0), inv.getArgument(1), inv.getArgument(2), inv.getArgument(3)))
+                .when(racing).findByProjectKeyAndEnvTypeAndInstanceIdAndPathGroup(
+                        Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Clock clock = Clock.fixed(T0.plusSeconds(5), ZoneOffset.UTC);
+        SdkKeylessRecorder racer = new SdkKeylessRecorder(racing, clock, txManager);
+
+        new TransactionTemplate(txManager).executeWithoutResult(
+                s -> racer.record("sample-service", EnvironmentType.DEV, "race", "snapshot")); // 커밋 시 예외가 없어야 한다
+
+        assertThat(calls.get()).isEqualTo(2);
+        var row = repository.findByProjectKeyAndEnvTypeAndInstanceIdAndPathGroup(
+                "sample-service", EnvironmentType.DEV, "race", "snapshot").orElseThrow();
+        assertThat(row.getHitCount()).isEqualTo(2);
     }
 }

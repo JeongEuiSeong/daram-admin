@@ -32,6 +32,16 @@ class SdkClientAuthFilterEnforceTest {
     }
 
     @Test
+    void blankHeadersAreTreatedAsMissingAndRejected() throws Exception {
+        mvc.perform(get(VERSION).header("X-Daram-Client-Key", "   "))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("SDK_AUTH_REQUIRED"));
+        mvc.perform(get(VERSION).header("Authorization", "Bearer   "))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("SDK_AUTH_REQUIRED"));
+    }
+
+    @Test
     void validKeyPasses() throws Exception {
         IssuedKey k = keyService.createClient("sample-service", EnvironmentType.DEV, "enf-client", "tester");
         mvc.perform(get(VERSION).header("X-Daram-Client-Key", k.rawKey())).andExpect(status().isOk());
