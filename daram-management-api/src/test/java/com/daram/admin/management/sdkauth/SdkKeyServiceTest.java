@@ -37,6 +37,9 @@ class SdkKeyServiceTest {
     @Autowired private SdkKeyService service;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private jakarta.persistence.EntityManager em;
+    @Autowired private SdkClientRepository clientRepository;
+    @Autowired private SdkClientKeyRepository keyRepository;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager txManager;
     @MockBean private Clock clock;
 
     @BeforeEach
@@ -199,7 +202,7 @@ class SdkKeyServiceTest {
                     pool.submit(() -> { start.await(); return service.rotate(clientId, 24, "t2"); }));
             start.countDown();
             for (Future<IssuedKey> f : futures) {
-                f.get();
+                f.get(10, java.util.concurrent.TimeUnit.SECONDS);
             }
             assertThat(jdbc.queryForObject(
                     "SELECT COUNT(*) FROM sdk_client_keys WHERE client_id = ? AND status = 'ACTIVE'", Long.class, clientId))
@@ -207,6 +210,39 @@ class SdkKeyServiceTest {
             assertThat(jdbc.queryForObject(
                     "SELECT COUNT(*) FROM sdk_client_keys WHERE client_id = ? AND status = 'RETIRING'", Long.class, clientId))
                     .isEqualTo(2L);
+        } finally {
+            pool.shutdownNow();
+            jdbc.update("DELETE FROM audit_logs WHERE target_type = 'SdkClient' AND target_id = ?", String.valueOf(clientId));
+            jdbc.update("DELETE FROM sdk_clients WHERE id = ?", clientId);
+        }
+    }
+
+    /** 낡은(stale) 엔티티를 쥔 authenticate 가 커밋된 revoke 를 되살리지 못해야 한다(lost update 방지). */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void authenticateDoesNotResurrectRevokedKey() throws Exception {
+        IssuedKey k = service.createClient(PROJECT, EnvironmentType.DEV, "resurrect-client", "tester");
+        Long clientId = k.clientId();
+        var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            tx.executeWithoutResult(s -> {
+                // 이 트랜잭션이 ACTIVE 상태의 키/클라이언트를 먼저 읽어 둔다
+                assertThat(keyRepository.findByKeyPrefix(k.keyPrefix()).orElseThrow().getStatus()).isEqualTo(SdkKeyStatus.ACTIVE);
+                assertThat(clientRepository.findById(clientId).orElseThrow().getStatus()).isEqualTo(SdkClientStatus.ACTIVE);
+                try {
+                    pool.submit(() -> service.revoke(clientId, "t2")).get(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                setNow(T0.plusSeconds(120));
+                service.authenticate(k.rawKey()); // 낡은 엔티티 기반이지만 status 를 쓰면 안 된다
+            });
+            assertThat(jdbc.queryForObject("SELECT status FROM sdk_client_keys WHERE client_id = ?", String.class, clientId))
+                    .isEqualTo("REVOKED");
+            assertThat(jdbc.queryForObject("SELECT status FROM sdk_clients WHERE id = ?", String.class, clientId))
+                    .isEqualTo("REVOKED");
+            assertThat(service.authenticate(k.rawKey())).isEmpty();
         } finally {
             pool.shutdownNow();
             jdbc.update("DELETE FROM audit_logs WHERE target_type = 'SdkClient' AND target_id = ?", String.valueOf(clientId));

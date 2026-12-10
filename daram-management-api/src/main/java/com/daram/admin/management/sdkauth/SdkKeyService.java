@@ -126,8 +126,7 @@ public class SdkKeyService {
         Instant now = Instant.now(clock);
         if (key.getStatus() == SdkKeyStatus.RETIRING
                 && (key.getExpiresAt() == null || !now.isBefore(key.getExpiresAt()))) {
-            key.setStatus(SdkKeyStatus.REVOKED);
-            keyRepository.save(key);
+            keyRepository.revokeIfRetiring(key.getId(), SdkKeyStatus.RETIRING, SdkKeyStatus.REVOKED);
             return Optional.empty();
         }
         Optional<SdkClientEntity> clientOpt = clientRepository.findById(key.getClientId());
@@ -135,18 +134,13 @@ public class SdkKeyService {
             return Optional.empty();
         }
         SdkClientEntity client = clientOpt.get();
-        if (stale(key.getLastUsedAt(), now)) {
-            key.setLastUsedAt(now);
-        }
-        if (stale(client.getLastUsedAt(), now)) {
-            client.setLastUsedAt(now);
-        }
-        return Optional.of(new SdkPrincipal(client.getId(), client.getClientName(),
-                client.getProjectKey(), client.getEnvType()));
-    }
-
-    private boolean stale(Instant lastUsed, Instant now) {
-        return lastUsed == null || !now.isBefore(lastUsed.plus(LAST_USED_INTERVAL));
+        // 엔티티 dirty-checking 으로 쓰지 않는다(동시 revoke/rotate 결과를 덮어쓸 수 있음). 조건부 갱신만 사용.
+        SdkPrincipal principal = new SdkPrincipal(client.getId(), client.getClientName(),
+                client.getProjectKey(), client.getEnvType());
+        Instant threshold = now.minus(LAST_USED_INTERVAL);
+        keyRepository.touchLastUsed(key.getId(), now, threshold);
+        clientRepository.touchLastUsed(client.getId(), now, threshold);
+        return Optional.of(principal);
     }
 
     private IssuedKey issueKey(SdkClientEntity client, String actor, Instant now) {

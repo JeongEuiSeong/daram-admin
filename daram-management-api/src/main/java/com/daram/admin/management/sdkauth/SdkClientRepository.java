@@ -4,10 +4,12 @@ import com.daram.admin.common.enums.EnvironmentType;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -21,4 +23,9 @@ public interface SdkClientRepository extends JpaRepository<SdkClientEntity, Long
     boolean existsByProjectKeyAndEnvTypeAndClientName(String projectKey, EnvironmentType envType, String clientName);
 
     List<SdkClientEntity> findByProjectKey(String projectKey);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update SdkClientEntity c set c.lastUsedAt = :now "
+            + "where c.id = :id and (c.lastUsedAt is null or c.lastUsedAt <= :threshold)")
+    int touchLastUsed(@Param("id") Long id, @Param("now") Instant now, @Param("threshold") Instant threshold);
 }
