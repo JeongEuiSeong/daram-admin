@@ -6,6 +6,9 @@ import com.daram.admin.management.domain.ApiCallPayloadEntity;
 import com.daram.admin.management.domain.ApiCallRecordEntity;
 import com.daram.admin.management.repository.ApiCallPayloadRepository;
 import com.daram.admin.management.repository.ApiCallRecordRepository;
+import com.daram.admin.management.sdkauth.SdkScopeGuard;
+import com.daram.admin.management.sdkauth.SdkScopeGuard.Scope;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +18,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/v1/telemetry")
@@ -25,12 +30,14 @@ public class TelemetryIngestionController {
 
     private final ApiCallRecordRepository recordRepository;
     private final ApiCallPayloadRepository payloadRepository;
+    private final SdkScopeGuard scopeGuard;
 
     @PostMapping("/ingest")
-    public ResponseEntity<Void> ingestBatch(@RequestBody List<TelemetryItemDto> batch) {
+    public ResponseEntity<Void> ingestBatch(@RequestBody List<TelemetryItemDto> batch, HttpServletRequest httpRequest) {
         if (batch == null || batch.isEmpty()) {
             return ResponseEntity.ok().build();
         }
+        applyScope(batch, httpRequest);
 
         for (TelemetryItemDto item : batch) {
             try {
@@ -69,6 +76,32 @@ public class TelemetryIngestionController {
         }
 
         return ResponseEntity.ok().build();
+    }
+
+    /**
+     * 저장 전에 배치 전체를 검사한다. 키 인증 요청에서 한 항목이라도 범위가 다르면 SdkScopeMismatchException(403)으로
+     * 배치 전체를 거부해 아무것도 저장하지 않는다. null/공백 항목은 principal 값으로 채운다.
+     * 키 없는(PERMISSIVE) 요청은 값을 그대로 두고 (project, env) 별로 keyless 집계만 남긴다.
+     */
+    private void applyScope(List<TelemetryItemDto> batch, HttpServletRequest httpRequest) {
+        if (scopeGuard.principal(httpRequest).isPresent()) {
+            for (TelemetryItemDto item : batch) {
+                if (item == null) {
+                    continue;
+                }
+                Scope scope = scopeGuard.check(httpRequest, item.getProjectKey(), item.getEnvType());
+                item.setProjectKey(scope.projectKey());
+                item.setEnvType(scope.envType());
+            }
+            return;
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        for (TelemetryItemDto item : batch) {
+            if (item != null && item.getProjectKey() != null && item.getEnvType() != null
+                    && seen.add(item.getProjectKey() + "|" + item.getEnvType()) && seen.size() <= 16) {
+                scopeGuard.recordKeyless(item.getProjectKey(), item.getEnvType(), null, "telemetry");
+            }
+        }
     }
 
     @Data

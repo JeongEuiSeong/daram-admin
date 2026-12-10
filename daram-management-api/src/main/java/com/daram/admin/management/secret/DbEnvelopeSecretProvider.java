@@ -60,9 +60,10 @@ public class DbEnvelopeSecretProvider implements SecretProvider {
     }
 
     @Override
-    public String resolveSecret(String refId) {
-        SecretEntity entity = secretRepository.findByRefId(refId)
-                .orElseThrow(() -> new IllegalArgumentException("Secret not found for refId: " + refId));
+    public String resolveSecret(String projectKey, EnvironmentType envType, String refId) {
+        // project/env 범위 안에서만 찾는다. 범위 밖 refId 는 존재하지 않는 것과 구분하지 않는다.
+        SecretEntity entity = secretRepository.findByRefIdAndProjectKeyAndEnvType(refId, projectKey, envType)
+                .orElseThrow(() -> new IllegalArgumentException("Secret not found in scope"));
         return CryptoUtil.decrypt(entity.getEncryptedValue(), masterKey);
     }
 }

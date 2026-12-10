@@ -11,6 +11,7 @@ import com.daram.admin.management.repository.BatchDistributedLockRepository;
 import com.daram.admin.management.repository.BatchJobExecutionRepository;
 import com.daram.admin.management.repository.BatchJobRepository;
 import com.daram.admin.management.repository.BatchTriggerCommandRepository;
+import com.daram.admin.management.sdkauth.SdkScopeGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -476,11 +477,31 @@ public class BatchGovernanceService {
      */
     @Transactional
     public void reportExecution(BatchExecutionReportRequest report) {
+        reportExecution(report, null);
+    }
+
+    /**
+     * scope 가 키 인증 범위(authenticated)이면 기존 executionId 행과 commandId 명령이 같은 project/env 소유인지 검사하고
+     * (다르면 SdkScopeMismatchException → 403), 실행 이력에 clientName 을 기록한다. scope 가 null 이거나 keyless 면 기존 동작이다.
+     */
+    @Transactional
+    public void reportExecution(BatchExecutionReportRequest report, SdkScopeGuard.Scope scope) {
         if (report == null || report.getExecutionId() == null) {
             return;
         }
+        boolean scoped = scope != null && scope.authenticated();
 
-        BatchJobExecutionEntity entity = executionRepository.findByExecutionId(report.getExecutionId())
+        Optional<BatchJobExecutionEntity> existing = executionRepository.findByExecutionId(report.getExecutionId());
+        Optional<BatchTriggerCommandEntity> command = report.getCommandId() != null
+                && report.getStatus() != BatchExecutionStatus.RUNNING
+                ? commandRepository.findByCommandId(report.getCommandId()) : Optional.empty();
+        if (scoped) {
+            // 수정 전에 모두 검사한다: 다른 프로젝트의 실행 행·명령을 건드리는 보고는 통째로 거부.
+            existing.ifPresent(e -> scope.assertOwns(e.getProjectKey(), e.getEnvType()));
+            command.ifPresent(c -> scope.assertOwns(c.getProjectKey(), c.getEnvType()));
+        }
+
+        BatchJobExecutionEntity entity = existing
                 .orElseGet(() -> BatchJobExecutionEntity.builder()
                         .executionId(report.getExecutionId())
                         .projectKey(report.getProjectKey())
@@ -516,14 +537,15 @@ public class BatchGovernanceService {
         if (report.getFinishedAt() != null) {
             entity.setFinishedAt(report.getFinishedAt());
         }
+        if (scoped) {
+            entity.setClientName(scope.clientName());
+        }
         executionRepository.save(entity);
 
-        if (report.getCommandId() != null && report.getStatus() != BatchExecutionStatus.RUNNING) {
-            commandRepository.findByCommandId(report.getCommandId()).ifPresent(cmd -> {
-                cmd.setStatus(BatchCommandStatus.COMPLETED);
-                commandRepository.save(cmd);
-            });
-        }
+        command.ifPresent(cmd -> {
+            cmd.setStatus(BatchCommandStatus.COMPLETED);
+            commandRepository.save(cmd);
+        });
     }
 
     public BatchLockResponse acquireLock(BatchLockRequest request) {

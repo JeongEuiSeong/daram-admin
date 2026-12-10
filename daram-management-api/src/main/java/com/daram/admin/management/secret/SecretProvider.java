@@ -8,5 +8,5 @@ public interface SecretProvider {
 
     String storeSecret(String projectKey, EnvironmentType envType, String secretKey, String plainValue);
 
-    String resolveSecret(String refId);
+    String resolveSecret(String projectKey, EnvironmentType envType, String refId);
 }
