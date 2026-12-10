@@ -217,10 +217,12 @@ flowchart TB
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
   - **Fail-closed:** 키 저장소 조회·트랜잭션 오류는 `503 SDK_AUTH_UNAVAILABLE`로 거부하고 통과시키지 않는다. SDK는 로컬 스냅샷 캐시로 버틴다. 잘못된 `mode` 값은 enum 바인딩 실패로 기동이 중단되어 오타가 조용히 PERMISSIVE로 동작하지 못한다.
   - **Lost update 방지:** 인증 중 `last_used_at` 갱신(분당 1회)과 `RETIRING→REVOKED` 정리는 엔티티 저장이 아니라 조건부 UPDATE로 수행해, 동시에 실행된 폐기·교체를 인증 요청이 덮어쓸 수 없다. 교체·폐기 자체는 `PESSIMISTIC_WRITE`로 직렬화한다.
+  - **동시 재등록 직렬화:** 폐기된 이름의 재등록은 이름(프로젝트·환경·이름) 단위 `PESSIMISTIC_WRITE` 조회로 먼저 잠그고, 잠금 후 `EntityManager.refresh`로 커밋된 최신 상태를 다시 읽어 판단한다. 잠금 전 읽은 REVOKED 상태로 두 요청이 모두 되살려 ACTIVE 키가 2개 생기던 경쟁을 막는다(늦은 요청은 "이미 존재" 409). 행이 없는 이름의 동시 신규 등록은 `uk_sdk_client` 유니크 제약이 409로 막는다.
   - **감사 폭주 방지:** 인증 실패·범위 불일치 감사 로그는 출처당 분당 1건으로 제한하고 추적 항목은 1만 개 상한을 둔다(스캐닝 트래픽이 감사 테이블·메모리를 채우지 못함). 범위 불일치는 IP가 아니라 클라이언트(`sdk:<clientName>`) 단위로 제한한다. 키 없는 요청 기록은 `REQUIRES_NEW` 트랜잭션이라 기록 실패가 요청을 막지 않는다.
   - **누락 방지:** 모든 `/sync/**`·`/telemetry/**` 핸들러가 ENFORCE·키 없음에서 401이 되는지 전수 커버리지 테스트로 강제한다.
   - **키 노출 최소화:** DB에는 해시만 저장하고 원문은 발급·교체 응답에서만 반환하며, UI는 "저장했습니다"를 체크해야 모달을 닫을 수 있다. 로그·예외 메시지에는 키를 남기지 않는다.
   - **SDK 측:** 키 미설정은 기동 시 WARN 1회(실패 아님), 설정 동기화·시크릿·배치 클라이언트는 401/403을 속도 제한된 ERROR 로그로, 텔레메트리도 폐기 건수를 누적해 1분에 1회 ERROR 로그로 알리고 기존 재시도·캐시 동작은 유지한다. 인증 거부된 텔레메트리 배치는 재시도하지 않고 폐기한다.
+  - **텔레메트리 배치 경계 유실 수정:** `HttpTelemetryPublisher.flushBatch`가 `poll()`을 배치 크기 검사보다 먼저 해, 배치가 꽉 찰 때마다 꺼낸 1건이 어디에도 담기지 않고 사라졌다. 크기 검사 후 `poll()` 하도록 순서를 바꾸고, 배치 크기 설정이 0 이하이면 1로 보정해 종료 플러시가 전량 유실되거나 멈추지 않게 했다(`HttpTelemetryPublisherTest` 3개로 고정).
 
 ---
 
@@ -315,6 +317,7 @@ flowchart TB
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
   - **Probe 3단계 분리 & Graceful Shutdown:** JVM 콜드 스타트/Flyway 마이그레이션 중 조기 재시작을 막기 위해 `startupProbe`를 분리하고, `readinessProbe`/`livenessProbe`와 `server.shutdown: graceful`(유예 30초)로 롤링 업데이트 시 트래픽 유실을 방지합니다.
   - **메모리 OOM & 노드 경합 격리:** `-XX:MaxRAMPercentage=75.0`과 `requests 256Mi / limits 512Mi`를 적용하고, `nodeAffinity`(`node01` 제외) 및 `podAntiAffinity`로 DB 노드와 애플리케이션 워커 노드(`node02`, `node03`) 간 리소스 경합을 격리했습니다. (Ubuntu/k3s 환경 시그널 차단에 대비해 컨테이너 `appArmorProfile: Unconfined` 적용)
+  - **UI 캐시 정책 (배포 직후 옛 화면 방지):** Admin UI nginx가 `index.html`(및 `/`·SPA 경로 폴백)에 `Cache-Control: no-cache`를 붙여 브라우저가 매번 ETag로 재검증하게 하고, 콘텐츠 해시가 붙은 `/assets/*`에는 `max-age=31536000, immutable`을 준다(404에는 붙이지 않아 배포 전환 중 누락 자산이 캐시되지 않음). 배포 후 Safari가 이전 `index.html`(이전 번들)을 계속 써서 새 메뉴가 보이지 않던 문제를 해결했다.
 
 ---
 
@@ -346,7 +349,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **228개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 189개, `daram-sdk-spring-boot-starter` 32개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **232개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 190개, `daram-sdk-spring-boot-starter` 35개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:

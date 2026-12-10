@@ -79,8 +79,10 @@ public class HttpTelemetryPublisher implements TelemetryPublisher {
 
         List<TelemetryRecord> batch = new ArrayList<>();
         TelemetryRecord item;
-        int max = properties.getTelemetryBatchSize();
-        while ((item = buffer.poll()) != null && batch.size() < max) {
+        // 크기 검사를 poll 보다 먼저 해야 한다. 순서가 반대면 배치가 꽉 찬 시점에 꺼낸 1건이 어디에도 담기지 않고 사라진다.
+        // 잘못된 설정(0 이하)이어도 1건씩은 보내 버퍼가 비워지도록 한다(종료 플러시 무한 루프·전량 유실 방지).
+        int max = Math.max(1, properties.getTelemetryBatchSize());
+        while (batch.size() < max && (item = buffer.poll()) != null) {
             batch.add(item);
         }
 

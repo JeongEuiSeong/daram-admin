@@ -277,4 +277,44 @@ class SdkKeyServiceTest {
             jdbc.update("DELETE FROM sdk_clients WHERE id = ?", clientId);
         }
     }
+
+    /**
+     * 폐기된 이름의 동시 재등록: 늦게 들어온 요청이 잠금 전에 읽어 둔 REVOKED 상태(낡은 엔티티)로
+     * 한 번 더 되살려 ACTIVE 키가 2개가 되면 안 된다. 잠금 후 최신 상태를 다시 읽어 "이미 존재"로 거부해야 한다.
+     */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void concurrentReRegisterOfRevokedNameIssuesOnlyOneActiveKey() throws Exception {
+        String name = "revive-race";
+        IssuedKey original = service.createClient(PROJECT, EnvironmentType.DEV, name, "tester");
+        Long clientId = original.clientId();
+        service.revoke(clientId, "tester");
+        var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            assertThatThrownBy(() -> tx.executeWithoutResult(s -> {
+                // 늦은 요청: 먼저 REVOKED 상태를 읽어 영속성 컨텍스트에 들고 있다
+                assertThat(clientRepository.findByProjectKeyAndEnvTypeAndClientName(PROJECT, EnvironmentType.DEV, name)
+                        .orElseThrow().getStatus()).isEqualTo(SdkClientStatus.REVOKED);
+                try {
+                    // 그 사이 다른 요청이 같은 이름을 되살려 커밋한다
+                    pool.submit(() -> service.createClient(PROJECT, EnvironmentType.DEV, name, "t1"))
+                            .get(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+                service.createClient(PROJECT, EnvironmentType.DEV, name, "t2");
+            })).isInstanceOf(IllegalStateException.class).hasMessageContaining("already exists");
+
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sdk_client_keys WHERE client_id = ? AND status = 'ACTIVE'", Long.class, clientId))
+                    .isEqualTo(1L);
+            assertThat(jdbc.queryForObject("SELECT status FROM sdk_clients WHERE id = ?", String.class, clientId))
+                    .isEqualTo("ACTIVE");
+        } finally {
+            pool.shutdownNow();
+            jdbc.update("DELETE FROM audit_logs WHERE target_type = 'SdkClient' AND target_id = ?", String.valueOf(clientId));
+            jdbc.update("DELETE FROM sdk_clients WHERE id = ?", clientId);
+        }
+    }
 }

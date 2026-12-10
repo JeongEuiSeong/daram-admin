@@ -5,6 +5,7 @@ import com.daram.admin.management.audit.AuditLogService;
 import com.daram.admin.management.domain.ProjectEntity;
 import com.daram.admin.management.domain.ProjectStatus;
 import com.daram.admin.management.repository.ProjectRepository;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,7 @@ public class SdkKeyService {
     private final AuditLogService auditLogService;
     private final ProjectRepository projectRepository;
     private final Clock clock;
+    private final EntityManager entityManager;
 
     private final SecureRandom random = new SecureRandom();
 
@@ -52,12 +54,14 @@ public class SdkKeyService {
                 .orElseThrow(() -> new IllegalArgumentException("project not found: " + projectKey)));
         Instant now = Instant.now(clock);
         SdkClientEntity client;
-        Optional<SdkClientEntity> existing = clientRepository
-                .findByProjectKeyAndEnvTypeAndClientName(projectKey, envType, clientName);
+        // 이름 단위로 먼저 잠근다. 잠금 전에 읽은 상태로 판단하면 동시 재등록 두 건이 모두 REVOKED 를 보고
+        // 둘 다 되살려 ACTIVE 키가 2개가 된다. 같은 트랜잭션이 이미 낡은 엔티티를 들고 있을 수 있으므로
+        // 잠금 후 refresh 로 커밋된 최신 상태를 다시 읽는다. (행이 없을 때의 동시 신규 등록은 uk_sdk_client 가 막는다.)
+        Optional<SdkClientEntity> existing = clientRepository.findByNameForUpdate(projectKey, envType, clientName);
         if (existing.isPresent()) {
             // 폐기된 이름은 같은 행을 되살려(재등록) 새 키를 발급한다. ACTIVE 면 중복.
-            client = clientRepository.findByIdForUpdate(existing.get().getId())
-                    .orElseThrow(() -> new IllegalStateException("SDK client already exists: " + clientName));
+            client = existing.get();
+            entityManager.refresh(client);
             if (client.getStatus() != SdkClientStatus.REVOKED) {
                 throw new IllegalStateException("SDK client already exists: " + clientName);
             }
