@@ -11,6 +11,7 @@ import {
 } from '../api/client';
 import { CheckCircle2, AlertCircle, Send, Check, X, ShieldAlert, Sparkles } from 'lucide-react';
 import { ConfigDiffView, hasConfigChanges } from '../components/ConfigDiffView';
+import { PolicyRemovalWarning } from '../components/PolicyRemovalWarning';
 
 type Baseline =
   | { state: 'loading' }
@@ -319,11 +320,19 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
               </pre>
             </div>
           ) : (
-            <ConfigDiffView
-              publishedJson={baseline.snapshot?.contentJson ?? null}
-              publishedVersion={baseline.snapshot?.version}
-              draftJson={draft.contentJson}
-            />
+            <div className="space-y-3">
+              <PolicyRemovalWarning
+                projectKey={projectKey}
+                envType={envType}
+                publishedJson={baseline.snapshot?.contentJson ?? null}
+                draftJson={draft.contentJson}
+              />
+              <ConfigDiffView
+                publishedJson={baseline.snapshot?.contentJson ?? null}
+                publishedVersion={baseline.snapshot?.version}
+                draftJson={draft.contentJson}
+              />
+            </div>
           )}
         </div>
       ) : (
