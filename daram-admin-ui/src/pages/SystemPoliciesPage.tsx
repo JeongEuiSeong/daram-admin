@@ -276,7 +276,11 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
                     {p.currentValue || p.defaultValue}
                   </td>
                   <td className="px-6 py-4">
-                    {(() => {
+                    {!usage ? (
+                      <span className="text-slate-400" title={usageFailed ? '사용 현황을 불러오지 못했습니다' : '불러오는 중'}>
+                        {usageFailed ? '조회 실패' : '—'}
+                      </span>
+                    ) : (() => {
                       const users = clientsUsingPolicy(usage, p.policyKey);
                       return users.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
