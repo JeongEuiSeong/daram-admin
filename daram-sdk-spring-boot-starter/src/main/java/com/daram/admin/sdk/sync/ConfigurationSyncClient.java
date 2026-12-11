@@ -6,6 +6,7 @@ import com.daram.admin.sdk.cache.LocalSnapshotStore;
 import com.daram.admin.sdk.config.AuthRejectionLogger;
 import com.daram.admin.sdk.config.DaramRestClientFactory;
 import com.daram.admin.sdk.config.DaramSdkProperties;
+import com.daram.admin.sdk.policy.SystemPolicyClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -25,6 +26,7 @@ public class ConfigurationSyncClient {
     private final RestClient restClient;
     private final LocalSnapshotStore snapshotStore;
     private final DaramSdkProperties properties;
+    private final SystemPolicyClient systemPolicyClient;
     private final String instanceId;
     private final AuthRejectionLogger authRejectionLogger = new AuthRejectionLogger(log);
 
@@ -32,9 +34,16 @@ public class ConfigurationSyncClient {
         this(snapshotStore, properties, new DaramRestClientFactory());
     }
 
-    @Autowired
     public ConfigurationSyncClient(LocalSnapshotStore snapshotStore, DaramSdkProperties properties,
                                    DaramRestClientFactory restClientFactory) {
+        this(snapshotStore, properties, restClientFactory, null);
+    }
+
+    @Autowired
+    public ConfigurationSyncClient(LocalSnapshotStore snapshotStore, DaramSdkProperties properties,
+                                   DaramRestClientFactory restClientFactory,
+                                   SystemPolicyClient systemPolicyClient) {
+        this.systemPolicyClient = systemPolicyClient;
         this.snapshotStore = snapshotStore;
         this.properties = properties;
         this.instanceId = "inst-" + UUID.randomUUID().toString().substring(0, 8);
@@ -104,10 +113,10 @@ public class ConfigurationSyncClient {
     public void sendHeartbeat() {
         try {
             String ip = InetAddress.getLocalHost().getHostAddress();
-            record HeartbeatDto(String instanceId, String projectKey, EnvironmentType envType, String ipAddress, Long currentVersion) {}
             restClient.post()
                     .uri("/api/v1/sync/heartbeat")
-                    .body(new HeartbeatDto(instanceId, properties.getProjectKey(), properties.getEnvType(), ip, snapshotStore.getCurrentVersion()))
+                    .body(HeartbeatPayload.of(instanceId, properties.getProjectKey(), properties.getEnvType(), ip,
+                            snapshotStore.getCurrentVersion(), systemPolicyClient))
                     .retrieve()
                     .toBodilessEntity();
         } catch (Exception e) {

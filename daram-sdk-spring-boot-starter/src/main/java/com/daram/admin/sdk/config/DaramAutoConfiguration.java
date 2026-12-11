@@ -152,8 +152,10 @@ public class DaramAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public ConfigurationSyncClient configurationSyncClient(
-            LocalSnapshotStore localSnapshotStore, DaramSdkProperties properties, DaramRestClientFactory daramRestClientFactory) {
-        return new ConfigurationSyncClient(localSnapshotStore, properties, daramRestClientFactory);
+            LocalSnapshotStore localSnapshotStore, DaramSdkProperties properties, DaramRestClientFactory daramRestClientFactory,
+            ObjectProvider<SystemPolicyClient> systemPolicyClient) {
+        return new ConfigurationSyncClient(localSnapshotStore, properties, daramRestClientFactory,
+                systemPolicyClient.getIfAvailable());
     }
 
     @Bean
