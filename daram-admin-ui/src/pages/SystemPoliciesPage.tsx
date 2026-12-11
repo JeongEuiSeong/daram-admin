@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { EnvironmentType, SystemPolicy, ConfigurationSnapshot } from '../types';
-import { fetchDraft, saveDraft } from '../api/client';
+import { EnvironmentType, SystemPolicy, ConfigurationSnapshot, PolicyUsageResponse } from '../types';
+import { fetchDraft, saveDraft, fetchPolicyUsage } from '../api/client';
+import { PolicyUsagePanel } from '../components/PolicyUsagePanel';
+import { clientsUsingPolicy } from '../utils/policyUsage';
 import {
   FileCode2,
   Check,
@@ -28,6 +30,9 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
   const [policies, setPolicies] = useState<SystemPolicy[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionMsg, setActionMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [usage, setUsage] = useState<PolicyUsageResponse | null>(null);
+  const [usageFailed, setUsageFailed] = useState(false);
 
   // Modal State
   const [showModal, setShowModal] = useState(false);
@@ -59,6 +64,18 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
 
   useEffect(() => {
     loadData();
+  }, [projectKey, envType]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setUsage(null);
+    setUsageFailed(false);
+    fetchPolicyUsage(projectKey, envType)
+      .then((u) => !cancelled && setUsage(u))
+      .catch(() => !cancelled && setUsageFailed(true));
+    return () => {
+      cancelled = true;
+    };
   }, [projectKey, envType]);
 
   const saveUpdatedPolicies = async (updatedPolicies: SystemPolicy[], successMessage: string) => {
@@ -211,6 +228,8 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
         </div>
       )}
 
+      <PolicyUsagePanel envType={envType} usage={usage} failed={usageFailed} />
+
       {loading ? (
         <div className="py-16 text-center text-xs text-slate-400">정책 데이터를 불러오는 중...</div>
       ) : policies.length === 0 ? (
@@ -238,6 +257,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
                 <th className="px-6 py-3.5">데이터 타입</th>
                 <th className="px-6 py-3.5">기본값 (Default)</th>
                 <th className="px-6 py-3.5">현재 적용값 (Current)</th>
+                <th className="px-6 py-3.5">사용 서비스</th>
                 {canWrite && <th className="px-6 py-3.5 text-right">작업</th>}
               </tr>
             </thead>
@@ -254,6 +274,22 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
                   <td className="px-6 py-4 font-mono text-slate-400">{p.defaultValue}</td>
                   <td className="px-6 py-4 font-mono font-bold text-indigo-600">
                     {p.currentValue || p.defaultValue}
+                  </td>
+                  <td className="px-6 py-4">
+                    {(() => {
+                      const users = clientsUsingPolicy(usage, p.policyKey);
+                      return users.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {users.map((n) => (
+                            <span key={n} className="font-mono text-[11px] font-semibold bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded">
+                              {n}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">선언한 서비스 없음</span>
+                      );
+                    })()}
                   </td>
                   {canWrite && (
                     <td className="px-6 py-4 text-right">

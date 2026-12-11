@@ -358,3 +358,20 @@ export interface SdkClientMemberView {
   status: string;
   lastUsedAt?: string | null;
 }
+
+/** 서비스(SDK 클라이언트)별 정책 사용 현황 — 키 이름만, 값은 포함하지 않는다. */
+export interface PolicyClientUsage {
+  clientName: string;
+  liveInstances: number;
+  reportingInstances: number;
+  declaredKeys: string[];
+  missingKeys: string[];
+  fallbackKeys: string[];
+  lastHeartbeatAt: string | null;
+}
+
+export interface PolicyUsageResponse {
+  envType: EnvironmentType;
+  snapshotVersion: number | null;
+  clients: PolicyClientUsage[];
+}

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ApiCallRecord, EnvironmentType, SdkClientMemberView } from '../types';
-import { fetchCallRecords, fetchPayload, fetchProjectSdkClients } from '../api/client';
+import { ApiCallRecord, EnvironmentType, SdkClientMemberView, PolicyUsageResponse } from '../types';
+import { fetchCallRecords, fetchPayload, fetchProjectSdkClients, fetchPolicyUsage } from '../api/client';
+import { clientPolicyState } from '../utils/policyUsage';
 import { Activity, CheckCircle, AlertTriangle, Eye, ShieldAlert } from 'lucide-react';
 
 interface MonitoringProps {
@@ -27,6 +28,34 @@ export const MonitoringPage: React.FC<MonitoringProps> = ({ projectKey, envType 
       cancelled = true;
     };
   }, [projectKey]);
+
+  const [usage, setUsage] = useState<PolicyUsageResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setUsage(null);
+    fetchPolicyUsage(projectKey, envType)
+      .then((u) => !cancelled && setUsage(u))
+      .catch(() => !cancelled && setUsage(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [projectKey, envType]);
+
+  const renderPolicyState = (c: SdkClientMemberView) => {
+    if (c.envType !== envType) return <span className="text-slate-400">—</span>;
+    const u = usage?.clients.find((x) => x.clientName === c.clientName);
+    const state = clientPolicyState(u);
+    if (state === 'UNKNOWN') return <span className="text-slate-400">알 수 없음</span>;
+    if (state === 'OK') return <span className="text-emerald-700 font-semibold">정상</span>;
+    return (
+      <span className="text-amber-700 font-semibold">
+        {u!.missingKeys.length > 0 && `누락 ${u!.missingKeys.length}`}
+        {u!.missingKeys.length > 0 && u!.fallbackKeys.length > 0 && ' · '}
+        {u!.fallbackKeys.length > 0 && `기본값 ${u!.fallbackKeys.length}`}
+      </span>
+    );
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -122,12 +151,13 @@ export const MonitoringPage: React.FC<MonitoringProps> = ({ projectKey, envType 
                 <th className="px-6 py-3">Env</th>
                 <th className="px-6 py-3">상태</th>
                 <th className="px-6 py-3">마지막 사용</th>
+                <th className="px-6 py-3">정책 상태</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {sdkClients.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-6 py-6 text-center text-slate-400">
+                  <td colSpan={5} className="px-6 py-6 text-center text-slate-400">
                     표시할 SDK 클라이언트가 없습니다.
                   </td>
                 </tr>
@@ -140,6 +170,7 @@ export const MonitoringPage: React.FC<MonitoringProps> = ({ projectKey, envType 
                     <td className="px-6 py-3 font-mono text-[11px] text-slate-500">
                       {c.lastUsedAt ? new Date(c.lastUsedAt).toLocaleString('ko-KR') : '-'}
                     </td>
+                    <td className="px-6 py-3">{renderPolicyState(c)}</td>
                   </tr>
                 ))
               )}

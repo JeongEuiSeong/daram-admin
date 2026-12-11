@@ -10,7 +10,8 @@ import {
   AuditLog,
   SdkClientList,
   SdkClientMemberView,
-  SdkIssuedKey
+  SdkIssuedKey,
+  PolicyUsageResponse
 } from '../types';
 
 const API_BASE = '/api/v1';
@@ -669,4 +670,13 @@ export async function fetchProjectSdkClients(projectKey: string): Promise<SdkCli
   const res = await fetch(`${API_BASE}/projects/${encodeURIComponent(projectKey)}/sdk-clients`, { credentials: 'include' });
   const data = await sdkJsonOrThrow<SdkClientMemberView[]>(res, 'SDK 클라이언트 조회 실패');
   return Array.isArray(data) ? data : [];
+}
+
+/** 서비스별 정책 사용 현황(누락/기본값 폴백). 실패 시 throw. */
+export async function fetchPolicyUsage(projectKey: string, envType: EnvironmentType): Promise<PolicyUsageResponse> {
+  const res = await fetch(
+    `${API_BASE}/projects/${encodeURIComponent(projectKey)}/policy-usage?envType=${encodeURIComponent(envType)}`,
+    { credentials: 'include' }
+  );
+  return sdkJsonOrThrow<PolicyUsageResponse>(res, '정책 사용 현황 조회 실패');
 }
