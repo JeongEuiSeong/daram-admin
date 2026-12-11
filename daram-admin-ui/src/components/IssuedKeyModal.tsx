@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, KeyRound } from 'lucide-react';
+import { Button } from './Button';
 
 interface Props {
   clientName: string;
@@ -9,7 +10,7 @@ interface Props {
 }
 
 /**
- * SDK 클라이언트 키 1회 표시 모달.
+ * 연결된 서비스(SDK 클라이언트) 키 1회 표시 모달.
  * 원문 키는 콘솔/스토리지/URL에 남기지 않으며, "저장했습니다" 확인 전에는 배경 클릭/Esc로 닫을 수 없다.
  */
 export const IssuedKeyModal: React.FC<Props> = ({ clientName, rawKey, onClose }) => {
@@ -58,7 +59,7 @@ export const IssuedKeyModal: React.FC<Props> = ({ clientName, rawKey, onClose })
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
         <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
           <KeyRound size={18} className="text-indigo-600" />
-          SDK 클라이언트 키 발급 - <span className="font-mono">{clientName}</span>
+          연결된 서비스 키 발급 - <span className="font-mono">{clientName}</span>
         </h3>
 
         <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold flex items-start gap-2">
@@ -74,14 +75,12 @@ export const IssuedKeyModal: React.FC<Props> = ({ clientName, rawKey, onClose })
           >
             {rawKey}
           </code>
-          <button
-            type="button"
+          <Button
             onClick={handleCopy}
-            className="px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5"
+            icon={copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
           >
-            {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
             {copied ? '복사됨' : '복사'}
-          </button>
+          </Button>
         </div>
         {copyFailed && <p className="text-[11px] text-rose-600">자동 복사를 사용할 수 없습니다. 키를 직접 선택해 복사하세요.</p>}
 
@@ -91,14 +90,9 @@ export const IssuedKeyModal: React.FC<Props> = ({ clientName, rawKey, onClose })
         </label>
 
         <div className="flex justify-end pt-3 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={!saved}
-            className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold"
-          >
+          <Button variant="primary" onClick={onClose} disabled={!saved}>
             닫기
-          </button>
+          </Button>
         </div>
       </div>
     </div>

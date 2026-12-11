@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { EnvironmentType, SystemPolicy, ConfigurationSnapshot, PolicyUsageResponse } from '../types';
 import { fetchDraft, saveDraft, fetchPolicyUsage } from '../api/client';
+import { Button } from '../components/Button';
+import { navLabel } from '../navigation';
 import { PolicyUsagePanel } from '../components/PolicyUsagePanel';
 import { clientsUsingPolicy } from '../utils/policyUsage';
 import {
@@ -149,7 +151,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
       );
     } else {
       if (policies.some((p) => p.policyKey === formPolicyKey)) {
-        setActionMsg({ type: 'error', text: `이미 존재하는 정책 키('${formPolicyKey}')입니다.` });
+        setActionMsg({ type: 'error', text: `이미 존재하는 설정 키('${formPolicyKey}')입니다.` });
         return;
       }
       const newPolicy: SystemPolicy = {
@@ -164,7 +166,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
 
     await saveUpdatedPolicies(
       updatedList,
-      isEditing ? `'${formName}' 정책이 수정되었습니다.` : `새 정책 '${formName}'이 등록되었습니다.`
+      isEditing ? `'${formName}' 설정값이 수정되었습니다.` : `새 설정값 '${formName}'이 등록되었습니다.`
     );
     setShowModal(false);
   };
@@ -172,11 +174,11 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
   // Delete Policy
   const handleDelete = async (policy: SystemPolicy) => {
     if (!canWrite) return;
-    if (!window.confirm(`정말로 정책 '${policy.name}' (${policy.policyKey})를 삭제하시겠습니까?`)) {
+    if (!window.confirm(`정말로 설정값 '${policy.name}' (${policy.policyKey})를 삭제하시겠습니까?`)) {
       return;
     }
     const updated = policies.filter((p) => p.policyKey !== policy.policyKey);
-    await saveUpdatedPolicies(updated, `정책 '${policy.name}'이 삭제되었습니다.`);
+    await saveUpdatedPolicies(updated, `설정값 '${policy.name}'이 삭제되었습니다.`);
   };
 
   return (
@@ -185,10 +187,10 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Sliders size={20} className="text-indigo-600" />
-            System Policies 관리
+            {navLabel('system-policies')}
           </h2>
           <p className="text-sm text-slate-500">
-            비즈니스 코드 재배포 없이 변경 가능한 타입 안전 운영 정책(String, Number, Boolean, JSON)을 관리합니다.
+            서비스를 다시 배포하지 않고도 바꿀 수 있는 운영 값을 관리합니다.
           </p>
         </div>
 
@@ -199,13 +201,9 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
               읽기 전용 모드 (수정 권한 없음)
             </span>
           ) : (
-            <button
-              onClick={handleOpenAdd}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
-            >
-              <Plus size={15} />
-              새 System Policy 등록
-            </button>
+            <Button variant="primary" onClick={handleOpenAdd} icon={<Plus size={15} />}>
+              새 설정값 등록
+            </Button>
           )}
         </div>
       </div>
@@ -222,7 +220,12 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
             {actionMsg.type === 'success' ? <Check size={16} /> : <AlertTriangle size={16} />}
             <span>{actionMsg.text}</span>
           </div>
-          <button onClick={() => setActionMsg(null)} className="text-slate-400 hover:text-slate-600">
+          <button
+            onClick={() => setActionMsg(null)}
+            title="닫기"
+            aria-label="닫기"
+            className="text-slate-500 hover:text-slate-700"
+          >
             <X size={14} />
           </button>
         </div>
@@ -231,20 +234,16 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
       <PolicyUsagePanel envType={envType} usage={usage} failed={usageFailed} />
 
       {loading ? (
-        <div className="py-16 text-center text-xs text-slate-400">정책 데이터를 불러오는 중...</div>
+        <div className="py-16 text-center text-xs text-slate-500">설정값 데이터를 불러오는 중...</div>
       ) : policies.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-300 p-12 text-center space-y-3">
           <FileCode2 size={32} className="mx-auto text-slate-300" />
-          <p className="text-sm font-semibold text-slate-600">등록된 System Policy가 없습니다.</p>
-          <p className="text-xs text-slate-400">새로운 운영 정책을 등록하여 런타임에 동적으로 제어하세요.</p>
+          <p className="text-sm font-semibold text-slate-600">등록된 운영 설정값이 없습니다.</p>
+          <p className="text-xs text-slate-500">운영 설정값을 등록하면 서비스 재배포 없이 값을 바꿀 수 있습니다.</p>
           {canWrite && (
-            <button
-              onClick={handleOpenAdd}
-              className="mt-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
-            >
-              <Plus size={14} />
-              첫 System Policy 등록
-            </button>
+            <Button variant="primary" onClick={handleOpenAdd} icon={<Plus size={14} />} className="mt-2">
+              첫 설정값 등록
+            </Button>
           )}
         </div>
       ) : (
@@ -252,11 +251,11 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
               <tr>
-                <th className="px-6 py-3.5">정책 키 (Policy Key)</th>
+                <th className="px-6 py-3.5">설정 키</th>
                 <th className="px-6 py-3.5">이름</th>
-                <th className="px-6 py-3.5">데이터 타입</th>
-                <th className="px-6 py-3.5">기본값 (Default)</th>
-                <th className="px-6 py-3.5">현재 적용값 (Current)</th>
+                <th className="px-6 py-3.5">값 형식</th>
+                <th className="px-6 py-3.5">기본값</th>
+                <th className="px-6 py-3.5">현재 값</th>
                 <th className="px-6 py-3.5">사용 서비스</th>
                 {canWrite && <th className="px-6 py-3.5 text-right">작업</th>}
               </tr>
@@ -271,13 +270,13 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
                       {p.dataType}
                     </span>
                   </td>
-                  <td className="px-6 py-4 font-mono text-slate-400">{p.defaultValue}</td>
+                  <td className="px-6 py-4 font-mono text-slate-500">{p.defaultValue}</td>
                   <td className="px-6 py-4 font-mono font-bold text-indigo-600">
                     {p.currentValue || p.defaultValue}
                   </td>
                   <td className="px-6 py-4">
                     {!usage ? (
-                      <span className="text-slate-400" title={usageFailed ? '사용 현황을 불러오지 못했습니다' : '불러오는 중'}>
+                      <span className="text-slate-500" title={usageFailed ? '사용 현황을 불러오지 못했습니다' : '불러오는 중'}>
                         {usageFailed ? '조회 실패' : '—'}
                       </span>
                     ) : (() => {
@@ -291,27 +290,19 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
                           ))}
                         </div>
                       ) : (
-                        <span className="text-slate-400">선언한 서비스 없음</span>
+                        <span className="text-slate-500">선언한 서비스 없음</span>
                       );
                     })()}
                   </td>
                   {canWrite && (
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => handleOpenEdit(p)}
-                          className="p-1.5 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 rounded-lg transition-colors"
-                          title="정책 값 수정"
-                        >
-                          <Edit2 size={14} />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(p)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                          title="정책 삭제"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <Button size="sm" onClick={() => handleOpenEdit(p)} icon={<Edit2 size={13} />}>
+                          수정
+                        </Button>
+                        <Button size="sm" variant="danger" onClick={() => handleDelete(p)} icon={<Trash2 size={13} />}>
+                          삭제
+                        </Button>
                       </div>
                     </td>
                   )}
@@ -329,11 +320,13 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
             <div className="flex justify-between items-center pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <Sliders size={18} className="text-indigo-600" />
-                {isEditing ? 'System Policy 수정' : '새 System Policy 등록'}
+                {isEditing ? '설정값 수정' : '새 설정값 등록'}
               </h3>
               <button
                 onClick={() => setShowModal(false)}
-                className="text-slate-400 hover:text-slate-600 text-sm p-1 rounded-lg hover:bg-slate-100"
+                title="닫기"
+                aria-label="닫기"
+                className="text-slate-500 hover:text-slate-700 text-sm p-1 rounded-lg hover:bg-slate-100"
               >
                 ✕
               </button>
@@ -342,7 +335,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
             <form onSubmit={handleSubmitForm} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  정책 고유 식별자 (Policy Key) *
+                  설정 키 *
                 </label>
                 <input
                   type="text"
@@ -356,7 +349,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">정책 이름 *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">이름 *</label>
                 <input
                   type="text"
                   required
@@ -368,7 +361,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">데이터 타입 (Data Type)</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">값 형식</label>
                 <select
                   value={formDataType}
                   onChange={(e) => setFormDataType(e.target.value)}
@@ -382,7 +375,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">기본값 (Default Value) *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">기본값 *</label>
                 <input
                   type="text"
                   required
@@ -395,7 +388,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  현재 적용값 (Current Value)
+                  현재 값
                 </label>
                 <input
                   type="text"
@@ -407,19 +400,10 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
               </div>
 
               <div className="pt-3 flex justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/30"
-                >
-                  {isEditing ? '변경사항 저장' : '정책 등록'}
-                </button>
+                <Button onClick={() => setShowModal(false)}>취소</Button>
+                <Button type="submit" variant="primary">
+                  {isEditing ? '변경사항 저장' : '등록'}
+                </Button>
               </div>
             </form>
           </div>

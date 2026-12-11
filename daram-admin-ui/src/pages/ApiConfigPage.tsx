@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ApiDefinition, EnvironmentType, ExternalSystem, ConfigurationSnapshot, SecretItem } from '../types';
 import { fetchDraft, saveDraft, fetchSecrets } from '../api/client';
+import { Button } from '../components/Button';
+import { navLabel } from '../navigation';
 import {
   Layers,
   Globe,
@@ -18,7 +20,7 @@ import {
 
 /** 백엔드 daram-common AuthType enum 과 동일한 값만 노출 (SDK DaramAuthProvider 가 실제 처리하는 방식) */
 const AUTH_TYPE_OPTIONS: { value: string; label: string }[] = [
-  { value: 'NO_AUTH', label: 'NO_AUTH (헤더 인증 없음 / 공개·쿼리키 API)' },
+  { value: 'NO_AUTH', label: 'NO_AUTH (인증 헤더 없음 / 공개·쿼리키 API)' },
   { value: 'API_KEY', label: 'API_KEY (X-API-KEY 헤더)' },
   { value: 'BEARER', label: 'BEARER (Authorization: Bearer)' },
   { value: 'BASIC', label: 'BASIC (Authorization: Basic)' },
@@ -261,7 +263,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
     const isEdit = editingSystemId !== null;
 
     if (!isEdit && systems.some((s) => s.systemId === sysId)) {
-      setActionMsg({ type: 'error', text: `이미 존재하는 시스템 ID('${newSysId}')입니다.` });
+      setActionMsg({ type: 'error', text: `이미 존재하는 외부 시스템 ID('${newSysId}')입니다.` });
       return;
     }
 
@@ -435,7 +437,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
   // Delete System
   const handleDeleteSystem = async (sysId: string) => {
     if (!canWrite) return;
-    if (!window.confirm(`정말로 외부 시스템 '${sysId}' 및 하위 모든 API를 삭제하시겠습니까?`)) return;
+    if (!window.confirm(`정말로 외부 시스템 '${sysId}'와 그 안의 모든 API를 삭제하시겠습니까?`)) return;
 
     const updated = systems.filter((s) => s.systemId !== sysId);
     await saveUpdatedSystems(updated, `외부 시스템 '${sysId}'가 삭제되었습니다.`);
@@ -448,10 +450,10 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Layers size={20} className="text-indigo-600" />
-            외부 시스템 & API 연동 계층 관리
+            {navLabel('api-config')}
           </h2>
           <p className="text-sm text-slate-500">
-            External System → API Group → Individual API의 3단계 계층 구조 및 장애 격리 정책을 관리합니다.
+            연동하는 외부 시스템과 API를 등록하고, 응답 대기 시간·재시도 같은 설정을 관리합니다.
           </p>
         </div>
 
@@ -463,24 +465,20 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
             </span>
           ) : (
             <div className="flex items-center gap-2">
-              <button
-                onClick={openCreateSystemModal}
-                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
-              >
-                <Plus size={14} />
+              <Button onClick={openCreateSystemModal} icon={<Plus size={14} />}>
                 새 시스템 등록
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="primary"
                 onClick={() => {
                   setTargetSysId(systems[0]?.systemId || '');
                   setShowApiModal(true);
                 }}
                 disabled={systems.length === 0}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                icon={<Plus size={14} />}
               >
-                <Plus size={14} />
-                새 API 엔드포인트 등록
-              </button>
+                새 API 등록
+              </Button>
             </div>
           )}
         </div>
@@ -498,7 +496,12 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
             {actionMsg.type === 'success' ? <Check size={16} /> : <AlertTriangle size={16} />}
             <span>{actionMsg.text}</span>
           </div>
-          <button onClick={() => setActionMsg(null)} className="text-slate-400 hover:text-slate-600">
+          <button
+            onClick={() => setActionMsg(null)}
+            title="닫기"
+            aria-label="닫기"
+            className="text-slate-500 hover:text-slate-700"
+          >
             <X size={14} />
           </button>
         </div>
@@ -510,16 +513,16 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
           <div className="flex justify-between items-center mb-3 pb-2 border-b border-slate-100">
             <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2">
               <Layers size={16} className="text-indigo-600" />
-              연동 트리 (Systems & APIs)
+              연동 목록
             </h3>
-            <span className="text-[11px] font-mono text-slate-400">{systems.length}개 시스템</span>
+            <span className="text-[11px] font-mono text-slate-500">{systems.length}개 시스템</span>
           </div>
 
           <div className="flex-1 overflow-y-auto space-y-3 pr-1">
             {loading ? (
-              <div className="text-xs text-slate-400 py-10 text-center">불러오는 중...</div>
+              <div className="text-xs text-slate-500 py-10 text-center">불러오는 중...</div>
             ) : systems.length === 0 ? (
-              <div className="text-xs text-slate-400 py-10 text-center">등록된 외부 시스템이 없습니다.</div>
+              <div className="text-xs text-slate-500 py-10 text-center">등록된 외부 시스템이 없습니다.</div>
             ) : (
               systems.map((sys) => (
                 <div key={sys.systemId} className="border border-slate-100 rounded-lg p-3 bg-slate-50/60 space-y-2">
@@ -530,25 +533,28 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                     </div>
                     {canWrite && (
                       <div className="flex items-center">
-                        <button
+                        <Button
+                          size="sm"
                           onClick={() => openEditSystemModal(sys)}
-                          className="text-slate-400 hover:text-indigo-600 p-1 rounded"
-                          title="시스템 설정 수정 (인증/시크릿)"
-                        >
-                          <Edit2 size={12} />
-                        </button>
-                        <button
+                          icon={<Edit2 size={12} />}
+                          title="시스템 설정 수정 (인증·보안 키)"
+                          aria-label="시스템 설정 수정"
+                          className="p-1.5 mr-1"
+                        />
+                        <Button
+                          size="sm"
+                          variant="danger"
                           onClick={() => handleDeleteSystem(sys.systemId)}
-                          className="text-slate-400 hover:text-rose-600 p-1 rounded"
+                          icon={<Trash2 size={12} />}
                           title="시스템 삭제"
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                          aria-label="시스템 삭제"
+                          className="p-1.5"
+                        />
                       </div>
                     )}
                   </div>
-                  <div className="text-[11px] text-slate-400 font-mono">{sys.baseUrl}</div>
-                  <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
+                  <div className="text-[11px] text-slate-500 font-mono">{sys.baseUrl}</div>
+                  <div className="flex flex-wrap items-center gap-1 text-[11px] font-mono">
                     <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-bold">
                       {sys.authType || 'NO_AUTH'}
                     </span>
@@ -561,7 +567,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                         {sys.secretReference.secretKey || sys.secretReference.refId}
                       </span>
                     ) : (
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-400">시크릿 미연결</span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">보안 키 미연결</span>
                     )}
                   </div>
 
@@ -584,7 +590,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                               >
                                 <span className="truncate max-w-[130px]">{api.name}</span>
                                 <span
-                                  className={`text-[9px] font-mono uppercase px-1 rounded font-bold ${
+                                  className={`text-[11px] font-mono uppercase px-1 rounded font-bold ${
                                     isSelected ? 'bg-indigo-800 text-white' : 'bg-slate-200 text-slate-700'
                                   }`}
                                 >
@@ -621,19 +627,20 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                 <div className="flex items-center gap-2">
                   <span
                     className={`text-xs px-2.5 py-1 rounded-full font-bold ${
-                      selectedApi.enabled ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-400'
+                      selectedApi.enabled ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'
                     }`}
                   >
-                    {selectedApi.enabled ? 'ENABLED' : 'DISABLED'}
+                    {selectedApi.enabled ? '사용 중' : '사용 안 함'}
                   </span>
                   {canWrite && (
-                    <button
+                    <Button
+                      size="sm"
+                      variant="danger"
                       onClick={() => handleDeleteApi(selectedApi.apiId)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                      title="API 삭제"
+                      icon={<Trash2 size={14} />}
                     >
-                      <Trash2 size={16} />
-                    </button>
+                      삭제
+                    </Button>
                   )}
                 </div>
               </div>
@@ -642,7 +649,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
               <div className="space-y-4">
                 <h4 className="font-bold text-xs text-slate-800 uppercase tracking-wider flex items-center gap-2">
                   <Edit2 size={14} className="text-indigo-600" />
-                  API 엔드포인트 속성 설정 {canWrite ? '(수정 가능)' : '(읽기 전용)'}
+                  API 설정 {canWrite ? '(수정 가능)' : '(읽기 전용)'}
                 </h4>
 
                 <div className="grid grid-cols-2 gap-4 text-xs">
@@ -657,7 +664,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-500 font-medium mb-1">엔드포인트 경로 (Path)</label>
+                    <label className="block text-slate-500 font-medium mb-1">주소 경로</label>
                     <input
                       type="text"
                       disabled={!canWrite}
@@ -667,7 +674,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-500 font-medium mb-1">HTTP Method</label>
+                    <label className="block text-slate-500 font-medium mb-1">HTTP 메서드</label>
                     <select
                       disabled={!canWrite}
                       value={editHttpMethod}
@@ -681,15 +688,15 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-slate-500 font-medium mb-1">멱등성 보장 (Idempotent)</label>
+                    <label className="block text-slate-500 font-medium mb-1">중복 실행 방지</label>
                     <select
                       disabled={!canWrite}
                       value={editIsIdempotent ? 'true' : 'false'}
                       onChange={(e) => setEditIsIdempotent(e.target.value === 'true')}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
                     >
-                      <option value="true">YES (@Idempotent 가드 적용)</option>
-                      <option value="false">NO (비멱등 요청)</option>
+                      <option value="true">사용 (같은 요청이 두 번 실행되지 않음)</option>
+                      <option value="false">사용 안 함</option>
                     </select>
                   </div>
                 </div>
@@ -709,14 +716,14 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                       </h4>
                       <div className="grid grid-cols-2 gap-3 text-xs">
                         <div>
-                          <label className="block text-slate-500 mb-1">인증 방식 (API 개별)</label>
+                          <label className="block text-slate-500 mb-1">인증 방식 (이 API만)</label>
                           <select
                             disabled={!canWrite}
                             value={editApiAuthType}
                             onChange={(e) => setEditApiAuthType(e.target.value)}
                             className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold text-slate-900 disabled:opacity-60"
                           >
-                            <option value="">시스템 설정 상속 ({inheritedAuth})</option>
+                            <option value="">시스템 설정 따름 ({inheritedAuth})</option>
                             {AUTH_TYPE_OPTIONS.map((o) => (
                               <option key={o.value} value={o.value}>
                                 {o.label}
@@ -725,7 +732,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                           </select>
                         </div>
                         <div>
-                          <label className="block text-slate-500 mb-1">시크릿 Ref (API 개별)</label>
+                          <label className="block text-slate-500 mb-1">보안 키 (이 API만)</label>
                           <select
                             disabled={!canWrite}
                             value={editApiSecretRef}
@@ -733,7 +740,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                             className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-mono text-slate-900 disabled:opacity-60"
                           >
                             <option value="">
-                              시스템 설정 상속 ({inheritedSecret ? secretLabel(inheritedSecret) : '미연결'})
+                              시스템 설정 따름 ({inheritedSecret ? secretLabel(inheritedSecret) : '미연결'})
                             </option>
                             {secrets.map((s) => (
                               <option key={s.refId} value={s.refId}>
@@ -767,7 +774,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                           {effectiveSecret ? (
                             <span className="font-mono text-emerald-700">{secretLabel(effectiveSecret)}</span>
                           ) : (
-                            <span className="text-amber-600">시크릿 미연결</span>
+                            <span className="text-amber-600">보안 키 미연결</span>
                           )}
                         </div>
                         <div className="col-span-2">
@@ -792,11 +799,11 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                 <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-3">
                   <h4 className="font-bold text-xs text-slate-800 flex items-center gap-2">
                     <Settings2 size={16} className="text-indigo-600" />
-                    장애 격리 (Resilience4j) 세부 파라미터
+                    응답 대기·재시도·장애 차단 설정
                   </h4>
                   <div className="grid grid-cols-3 gap-3 text-xs">
                     <div>
-                      <label className="block text-slate-500 mb-1">Connect Timeout (ms)</label>
+                      <label className="block text-slate-500 mb-1">연결 대기 시간 (ms)</label>
                       <input
                         type="number"
                         disabled={!canWrite}
@@ -806,7 +813,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-500 mb-1">Read Timeout (ms)</label>
+                      <label className="block text-slate-500 mb-1">응답 대기 시간 (ms)</label>
                       <input
                         type="number"
                         disabled={!canWrite}
@@ -816,7 +823,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-500 mb-1">최대 재시도 (회)</label>
+                      <label className="block text-slate-500 mb-1">재시도 (최대 횟수)</label>
                       <input
                         type="number"
                         disabled={!canWrite}
@@ -826,19 +833,19 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-500 mb-1">서킷 브레이커</label>
+                      <label className="block text-slate-500 mb-1">장애 차단</label>
                       <select
                         disabled={!canWrite}
                         value={editCircuitBreaker ? 'true' : 'false'}
                         onChange={(e) => setEditCircuitBreaker(e.target.value === 'true')}
                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold text-slate-900 disabled:opacity-60"
                       >
-                        <option value="true">ENABLED (자동 차단)</option>
-                        <option value="false">DISABLED</option>
+                        <option value="true">켜짐 (장애가 반복되면 자동 차단)</option>
+                        <option value="false">꺼짐</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-slate-500 mb-1">Rate Limit (RPS)</label>
+                      <label className="block text-slate-500 mb-1">초당 호출 제한 (RPS)</label>
                       <input
                         type="number"
                         disabled={!canWrite}
@@ -848,15 +855,15 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-slate-500 mb-1">활성화 여부</label>
+                      <label className="block text-slate-500 mb-1">사용 여부</label>
                       <select
                         disabled={!canWrite}
                         value={editEnabled ? 'true' : 'false'}
                         onChange={(e) => setEditEnabled(e.target.value === 'true')}
                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold text-slate-900 disabled:opacity-60"
                       >
-                        <option value="true">ACTIVE</option>
-                        <option value="false">DISABLED</option>
+                        <option value="true">사용 중</option>
+                        <option value="false">사용 안 함</option>
                       </select>
                     </div>
                   </div>
@@ -865,19 +872,15 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
 
               {canWrite && (
                 <div className="pt-4 border-t border-slate-100 flex justify-end">
-                  <button
-                    onClick={handleSaveApiEdit}
-                    className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all"
-                  >
-                    <Save size={15} />
-                    API 설정 변경사항 저장
-                  </button>
+                  <Button variant="primary" onClick={handleSaveApiEdit} icon={<Save size={15} />}>
+                    API 설정 저장
+                  </Button>
                 </div>
               )}
             </div>
           ) : (
-            <div className="h-full flex items-center justify-center text-sm text-slate-400">
-              좌측 트리에서 조회 또는 수정할 API를 선택하세요.
+            <div className="h-full flex items-center justify-center text-sm text-slate-500">
+              왼쪽 목록에서 조회 또는 수정할 API를 선택하세요.
             </div>
           )}
         </div>
@@ -890,16 +893,21 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
             <div className="flex justify-between items-center pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <Globe size={18} className="text-indigo-600" />
-                {editingSystemId ? '외부 연동 시스템 설정 수정' : '새 외부 연동 시스템 등록'}
+                {editingSystemId ? '외부 시스템 설정 수정' : '새 외부 시스템 등록'}
               </h3>
-              <button onClick={() => setShowSystemModal(false)} className="text-slate-400 hover:text-slate-600 text-sm">
+              <button
+                onClick={() => setShowSystemModal(false)}
+                title="닫기"
+                aria-label="닫기"
+                className="text-slate-500 hover:text-slate-700 text-sm"
+              >
                 ✕
               </button>
             </div>
 
             <form onSubmit={handleSubmitSystem} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">시스템 고유 ID *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">시스템 ID *</label>
                 <input
                   type="text"
                   required
@@ -924,7 +932,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Base URL *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">기본 주소 (URL) *</label>
                 <input
                   type="url"
                   required
@@ -936,7 +944,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">인증 방식 (Auth Type)</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">인증 방식</label>
                 <select
                   value={newSysAuth}
                   onChange={(e) => setNewSysAuth(e.target.value)}
@@ -951,7 +959,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">연결 시크릿 (Secret Ref)</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">연결할 보안 키</label>
                 <select
                   value={newSysSecretRef}
                   onChange={(e) => setNewSysSecretRef(e.target.value)}
@@ -967,8 +975,8 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                     <option value={newSysSecretRef}>{newSysSecretRef} (목록에 없음)</option>
                   )}
                 </select>
-                <p className="text-[11px] text-slate-400 mt-1">
-                  시크릿 원문은 스냅샷에 포함되지 않고 Ref ID 만 배포됩니다. 목록이 비어 있으면 Secrets 메뉴에서 먼저 등록하세요.
+                <p className="text-[11px] text-slate-500 mt-1">
+                  보안 키 원문은 배포 내용에 포함되지 않고 참조 ID만 전달됩니다. 목록이 비어 있으면 '보안 키' 메뉴에서 먼저 등록하세요.
                 </p>
               </div>
 
@@ -984,19 +992,10 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
               </div>
 
               <div className="pt-3 flex justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowSystemModal(false)}
-                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/30"
-                >
+                <Button onClick={() => setShowSystemModal(false)}>취소</Button>
+                <Button type="submit" variant="primary">
                   {editingSystemId ? '변경사항 저장' : '시스템 등록'}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
@@ -1010,9 +1009,14 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
             <div className="flex justify-between items-center pb-3 border-b border-slate-100">
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <Plus size={18} className="text-indigo-600" />
-                새 API 엔드포인트 정의 등록
+                새 API 등록
               </h3>
-              <button onClick={() => setShowApiModal(false)} className="text-slate-400 hover:text-slate-600 text-sm">
+              <button
+                onClick={() => setShowApiModal(false)}
+                title="닫기"
+                aria-label="닫기"
+                className="text-slate-500 hover:text-slate-700 text-sm"
+              >
                 ✕
               </button>
             </div>
@@ -1035,7 +1039,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">API 고유 식별자 (API ID) *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">API ID *</label>
                 <input
                   type="text"
                   required
@@ -1047,7 +1051,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">API 명칭 *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">API 이름 *</label>
                 <input
                   type="text"
                   required
@@ -1060,7 +1064,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">HTTP Method</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">HTTP 메서드</label>
                   <select
                     value={newApiMethod}
                     onChange={(e) => setNewApiMethod(e.target.value)}
@@ -1073,7 +1077,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                   </select>
                 </div>
                 <div className="col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 mb-1">엔드포인트 경로 (Path) *</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">주소 경로 *</label>
                   <input
                     type="text"
                     required
@@ -1086,7 +1090,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">멱등성 여부</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">중복 실행 방지</label>
                 <label className="flex items-center gap-2 cursor-pointer mt-1">
                   <input
                     type="checkbox"
@@ -1094,24 +1098,15 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
                     onChange={(e) => setNewApiIdempotent(e.target.checked)}
                     className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4"
                   />
-                  <span className="text-xs text-slate-700">멱등키(@Idempotent)를 통한 중복 실행 방어 활성화</span>
+                  <span className="text-xs text-slate-700">같은 요청이 두 번 실행되지 않도록 방지</span>
                 </label>
               </div>
 
               <div className="pt-3 flex justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowApiModal(false)}
-                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/30"
-                >
+                <Button onClick={() => setShowApiModal(false)}>취소</Button>
+                <Button type="submit" variant="primary">
                   API 등록
-                </button>
+                </Button>
               </div>
             </form>
           </div>
