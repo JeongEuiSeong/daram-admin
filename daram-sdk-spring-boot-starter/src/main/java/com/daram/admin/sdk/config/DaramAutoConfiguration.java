@@ -22,6 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import com.daram.admin.sdk.saga.MemorySagaStateStore;
 import com.daram.admin.sdk.saga.SagaCoordinator;
 import com.daram.admin.sdk.saga.SagaStateStore;
+import com.daram.admin.sdk.policy.DaramPolicyCatalog;
 import com.daram.admin.sdk.policy.SystemPolicyClient;
 import com.daram.admin.sdk.resilience.DaramResilienceExecutor;
 import com.daram.admin.sdk.sync.ConfigurationSyncClient;
@@ -91,8 +92,9 @@ public class DaramAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public SystemPolicyClient systemPolicyClient(LocalSnapshotStore localSnapshotStore, ObjectMapper daramObjectMapper) {
-        return new SystemPolicyClient(localSnapshotStore, daramObjectMapper);
+    public SystemPolicyClient systemPolicyClient(LocalSnapshotStore localSnapshotStore, ObjectMapper daramObjectMapper,
+                                                 ObjectProvider<DaramPolicyCatalog> catalogs) {
+        return new SystemPolicyClient(localSnapshotStore, daramObjectMapper, catalogs.orderedStream().toList());
     }
 
     @Bean
