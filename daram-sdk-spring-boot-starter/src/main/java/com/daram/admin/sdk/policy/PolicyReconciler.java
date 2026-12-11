@@ -23,7 +23,7 @@ public class PolicyReconciler {
     private final ConfigBoundaryVerifier boundaryVerifier;
     private final LocalSnapshotStore snapshotStore;
 
-    /** 직전 missing 집합 (생성 시점 기준선으로 초기화). 갱신은 sync 스레드, 기동 요약은 main 스레드. */
+    /** 직전 missing 집합 (생성 시점 기준선으로 초기화). 모든 갱신은 this 락 아래에서 수행. */
     private volatile Set<String> previousMissing;
 
     public PolicyReconciler(SystemPolicyClient policyClient, ConfigBoundaryVerifier boundaryVerifier,
@@ -31,40 +31,67 @@ public class PolicyReconciler {
         this.policyClient = policyClient;
         this.boundaryVerifier = boundaryVerifier;
         this.snapshotStore = snapshotStore;
-        this.previousMissing = new TreeSet<>(policyClient.report().missingInSnapshot());
+        Set<String> initial = new TreeSet<>();
+        try {
+            initial = missingKeys(safeReport());
+        } catch (RuntimeException e) {
+            log.warn("[Daram 정책] 초기 대조 실패: {}", e.getClass().getSimpleName());
+        }
+        this.previousMissing = initial;
+    }
+
+    private PolicyReport safeReport() {
+        return policyClient != null ? policyClient.report() : null;
+    }
+
+    private static List<String> orEmpty(List<String> l) {
+        return l != null ? l : List.of();
+    }
+
+    private static Set<String> missingKeys(PolicyReport report) {
+        return report == null ? new TreeSet<>() : new TreeSet<>(orEmpty(report.missingInSnapshot()));
     }
 
     @EventListener(ApplicationReadyEvent.class)
-    public void logStartupSummary() {
-        PolicyReport report = policyClient.report();
-        BoundaryResult boundary = boundaryVerifier.getLastResult();
-        log.info("[Daram 설정] boundary={} deployed={} violations={} snapshotVersion={} declared={} fallback={} missing={}",
-                boundary != null ? boundary.mode() : "unknown",
-                boundary != null && boundary.deployed(),
-                boundary != null ? boundary.violations().size() : 0,
-                report.snapshotVersion() != null ? report.snapshotVersion() : "none",
-                report.declaredKeys().size(),
-                report.usingFallback(),
-                report.missingInSnapshot());
-        if (!report.missingInSnapshot().isEmpty()) {
-            log.warn("[Daram 정책] 스냅샷에 없는 선언 정책: {}", report.missingInSnapshot());
+    public synchronized void logStartupSummary() {
+        try {
+            PolicyReport report = safeReport();
+            BoundaryResult boundary = boundaryVerifier != null ? boundaryVerifier.getLastResult() : null;
+            List<String> missing = report == null ? List.of() : orEmpty(report.missingInSnapshot());
+            log.info("[Daram 설정] boundary={} deployed={} violations={} snapshotVersion={} declared={} fallback={} missing={}",
+                    boundary != null ? boundary.mode() : "unknown",
+                    boundary != null && boundary.deployed(),
+                    boundary != null ? boundary.violations().size() : 0,
+                    report != null && report.snapshotVersion() != null ? report.snapshotVersion() : "none",
+                    report == null ? 0 : orEmpty(report.declaredKeys()).size(),
+                    report == null ? List.of() : orEmpty(report.usingFallback()),
+                    missing);
+            if (!missing.isEmpty()) {
+                log.warn("[Daram 정책] 스냅샷에 없는 선언 정책: {}", missing);
+            }
+            previousMissing = new TreeSet<>(missing);
+        } catch (RuntimeException e) {
+            log.warn("[Daram 정책] 기동 요약 실패: {}", e.getClass().getSimpleName());
         }
-        previousMissing = new TreeSet<>(report.missingInSnapshot());
     }
 
     public synchronized void onSnapshotUpdated(ConfigurationSnapshot snapshot) {
-        Set<String> current = new TreeSet<>(policyClient.report().missingInSnapshot());
-        Set<String> previous = previousMissing;
-        previousMissing = current;
-        List<String> newlyMissing = new ArrayList<>(current);
-        newlyMissing.removeAll(previous);
-        List<String> recovered = new ArrayList<>(previous);
-        recovered.removeAll(current);
-        if (!newlyMissing.isEmpty()) {
-            log.warn("[Daram 정책] 스냅샷에서 사라진 선언 정책: {}", newlyMissing);
-        }
-        if (!recovered.isEmpty()) {
-            log.info("[Daram 정책] 선언 정책 복구: {}", recovered);
+        try {
+            Set<String> current = missingKeys(safeReport());
+            Set<String> previous = previousMissing;
+            previousMissing = current;
+            List<String> newlyMissing = new ArrayList<>(current);
+            newlyMissing.removeAll(previous);
+            List<String> recovered = new ArrayList<>(previous);
+            recovered.removeAll(current);
+            if (!newlyMissing.isEmpty()) {
+                log.warn("[Daram 정책] 스냅샷에서 사라진 선언 정책: {}", newlyMissing);
+            }
+            if (!recovered.isEmpty()) {
+                log.info("[Daram 정책] 선언 정책 복구: {}", recovered);
+            }
+        } catch (RuntimeException e) {
+            log.warn("[Daram 정책] 스냅샷 대조 실패: {}", e.getClass().getSimpleName());
         }
     }
 }

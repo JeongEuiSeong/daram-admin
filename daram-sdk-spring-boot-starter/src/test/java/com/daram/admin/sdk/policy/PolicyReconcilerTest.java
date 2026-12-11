@@ -99,12 +99,12 @@ class PolicyReconcilerTest {
     @Test
     void listenerFailureDoesNotBreakSnapshotUpdate(CapturedOutput out) {
         AtomicInteger called = new AtomicInteger();
-        store.addUpdateListener(s -> { throw new IllegalStateException("boom"); });
+        store.addUpdateListener(s -> { throw new IllegalStateException("sensitive-boom-text"); });
         store.addUpdateListener(s -> called.incrementAndGet());
         load(7, pol("A", "1"));
         assertThat(store.get().getVersion()).isEqualTo(7L);
         assertThat(called).hasValue(1);
-        assertThat(out.getAll()).contains("WARN");
+        assertThat(out.getAll()).contains("WARN").contains("IllegalStateException").doesNotContain("sensitive-boom-text");
     }
 
     @Test
@@ -113,5 +113,27 @@ class PolicyReconcilerTest {
         reconciler.logStartupSummary();
         load(2, pol("B", "secret-ish-value"));
         assertThat(out.getAll()).doesNotContain("secret-ish-value");
+    }
+
+    @Test
+    void mockedPolicyClientWithNullReportNeverThrows() {
+        SystemPolicyClient mocked = mock(SystemPolicyClient.class);
+        PolicyReconciler r = new PolicyReconciler(mocked, verifier, store);
+        r.logStartupSummary();
+        r.onSnapshotUpdated(null);
+    }
+
+    @Test
+    void contextLoadsWithMockedSystemPolicyClient(@TempDir Path dir) {
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                        com.daram.admin.sdk.config.DaramAutoConfiguration.class))
+                .withBean(SystemPolicyClient.class, () -> mock(SystemPolicyClient.class))
+                .withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addLast(
+                        new org.springframework.core.env.MapPropertySource("t",
+                                java.util.Map.of("daram.sdk.env-type", "DEV"))))
+                .withPropertyValues("daram.sdk.local-cache-dir=" + dir, "daram.sdk.batch.enabled=false",
+                        "daram.sdk.management-url=http://x:8080")
+                .run(ctx -> assertThat(ctx).hasNotFailed().hasSingleBean(PolicyReconciler.class));
     }
 }
