@@ -13,5 +13,8 @@ public interface RuntimeInstanceRepository extends JpaRepository<RuntimeInstance
     Optional<RuntimeInstanceEntity> findByInstanceId(String instanceId);
     List<RuntimeInstanceEntity> findByProjectKeyAndEnvType(String projectKey, EnvironmentType envType);
 
+    List<RuntimeInstanceEntity> findByProjectKeyAndEnvTypeAndLastHeartbeatAtAfter(
+            String projectKey, EnvironmentType envType, java.time.Instant after);
+
     boolean existsByProjectKeyAndLastHeartbeatAtAfter(String projectKey, java.time.Instant since);
 }
