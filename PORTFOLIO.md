@@ -248,7 +248,8 @@ flowchart TB
   - **경계 검증기:** [ConfigBoundaryVerifier.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/config/boundary/ConfigBoundaryVerifier.java)가 배포 환경(`daram.sdk.config-boundary.deployed` 또는 `KUBERNETES_SERVICE_HOST`)에서만 동작해, 환경별 3개 속성(`env-type`, `management-url`, `client-key`)이 환경 변수·시스템 속성·커맨드라인·외부 파일에서 왔는지 확인한다. 패키지된 classpath yml의 리터럴이나 값이 없는 `${X:default}` 기본값 폴백은 위반이다. 속성의 출처는 Spring `Origin`으로 판정하고 로그에는 속성 이름과 출처 종류만 남기며 값은 남기지 않는다.
   - **모드:** OFF / WARN(기본) / STRICT. 기존 서비스를 한 번에 막지 않으려고 WARN으로 위반을 먼저 드러내고, 정리된 서비스부터 STRICT로 올려 기동을 실패시킨다(SDK 키 PERMISSIVE→ENFORCE와 같은 단계적 전환).
   - **선언형 정책:** `DaramPolicy<T>`(`ofInt`/`ofBoolean`/`ofDurationSeconds`/`ofEnum`/`ofStringList`/`ofJson` 등 + `range`·`elementPattern`)에 키·타입·코드 폴백·검증 규칙을 한 곳에서 선언하고 `DaramPolicyCatalog` 빈으로 등록한다. `SystemPolicyClient.get(policy)`는 스냅샷 `currentValue` → 스냅샷 `defaultValue` → 코드 폴백 순으로 해석하며, (키, 스냅샷 버전)별 캐시의 조회 경로는 락이 없다. 서로 다른 카탈로그가 같은 키를 다르게 선언하면 기동을 실패시킨다.
-  - **대조·노출:** `PolicyReconciler`가 ApplicationReady에 `[Daram 설정] boundary=... violations=... snapshotVersion=... declared=... fallback=... missing=...` 한 줄 요약을 남기고, 이후 스냅샷 갱신마다 새로 누락된 선언 키는 WARN, 복구된 키는 INFO로 알린다.
+  - **대조·노출:** `PolicyReconciler`가 ApplicationReady에 `[Daram 설정] boundary=... deployed=... violations=... snapshotVersion=... declared=... fallback=... missing=...` 한 줄 요약을 남기고, 이후 스냅샷 갱신마다 새로 누락된 선언 키는 WARN, 복구된 키는 INFO로 알린다. 요약은 첫 스냅샷 동기화 시도 이후에 출력된다(아래 장애 대응 참고).
+  - **소비 서비스 이관:** `ysg-batch`는 정책 12개, `ysg-api`는 정책 2개를 `DaramPolicyCatalog`로 선언하고 `get(policy)`로 전환했다. 각 저장소에서 새 SDK로 테스트를 실행해 `ysg-batch` 124개, `ysg-api` 24개가 모두 통과했다.
   - **적용 사례:** sample-receiver는 [ReceiverPolicies.java](file:///Users/jes/workspace/daram-admin/sample-receiver-service/src/main/java/com/example/receiver/config/ReceiverPolicies.java)에 `rate_limit_tps`·`maintenance_mode`를 선언하고 컨트롤러는 `get(ReceiverPolicies.X)`만 쓴다. 기존 `getString/getInt/getBoolean/...(key, default)`는 `@Deprecated`(반환값 불변)이며 선언 없는 키마다 WARN을 한 번 남긴다.
 - **적용 기술 및 라이브러리 (Tech Stack):** Spring Boot `Environment`·`PropertySource`·`Origin`·`ConfigurationPropertySources`(relaxed binding으로 `DARAM_SDK_ENV_TYPE` 같은 표준 환경 변수 이름을 같은 속성으로 인식), `ApplicationReadyEvent`, Jackson, JUnit 5 + AssertJ + 로그 캡처.
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
@@ -256,7 +257,9 @@ flowchart TB
   - **폴백 비실패 원칙:** `resolve`는 예외를 던지지 않는다. 타입 불일치·범위 위반 값은 코드 폴백으로 대체하고 스냅샷 버전당 WARN을 한 번만 남겨, 잘못 저장된 정책이 서비스 장애로 번지지 않는다. 다람 미연결·정책 미등록이어도 코드 폴백으로 동작한다.
   - **로그 전용 노출(결정):** 서비스별 actuator 엔드포인트나 관리 콘솔 표시는 만들지 않았다. 새 인증·노출 표면을 늘리지 않고, 이미 수집 중인 로그로 운영자가 확인하게 했다. 관리 콘솔에 누락 정책을 보여 주는 안은 명시적 후속 과제로 남긴다.
   - **WARN → STRICT 전환:** 기본 WARN은 기동을 막지 않아 도입 위험이 없고, STRICT는 위반 시에만 기동을 실패시켜 잘못된 환경 값이 운영에 배포되는 것을 막는다. 배포 환경이 아니면(로컬·테스트) 검증하지 않는다.
-  - **회귀 방지:** 속성 출처 판정, 모드별 동작, 값 비노출, 카탈로그 충돌, 폴백·캐시·누락/복구 로그를 스타터 테스트로 고정한다(스타터 85개).
+  - **대조기 비실패:** `PolicyReconciler`는 예외를 던지지 않는다. `report()`가 `null`이거나 목록이 `null`이어도 빈 값으로 처리하고(null-safe report), 기동 요약·스냅샷 대조는 `try/catch`로 감싸 실패 시 예외 타입만 WARN으로 남긴다(guarded summary). 스냅샷 갱신 리스너 예외도 `LocalSnapshotStore`에서 격리돼 스냅샷 반영을 막지 않는다.
+  - **요약은 첫 동기화 이후:** 두 `ApplicationReadyEvent` 리스너가 빈 정의 순서로 실행되면서 새 pod(로컬 캐시가 emptyDir)마다 요약이 `snapshotVersion=none missing=[전체]`와 거짓 누락 WARN을 남기고, 곧바로 "복구" INFO가 이어지는 문제가 있었다. `ConfigurationSyncClient.onStartup`에 `@Order(0)`, 요약에 `@Order(LOWEST_PRECEDENCE)`를 명시해 순서를 고정했다(무주석 리스너도 LOWEST이므로 양쪽 모두 명시해야 정의 순서에 좌우되지 않는다). 요약 전에 도착한 스냅샷 갱신은 기준선만 조용히 갱신한다. 다람이 내려가 있으면 동기화 타임아웃 뒤 `snapshotVersion=none`으로 출력되며, 이는 실제 상태 그대로다.
+  - **회귀 방지:** 속성 출처 판정, 모드별 동작, 값 비노출, 카탈로그 충돌, 폴백·캐시·누락/복구 로그, 실제 자동 구성에서 요약이 첫 동기화 뒤에 찍히는 순서를 스타터 테스트로 고정한다(스타터 90개).
 
 ---
 
@@ -372,7 +375,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **282개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 190개, `daram-sdk-spring-boot-starter` 85개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **287개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 190개, `daram-sdk-spring-boot-starter` 90개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -406,7 +409,7 @@ flowchart TB
   15. `ApprovalRuleTest` / `ApprovalServiceRoleTest` (4-eyes 강화): 작성자·요청자 본인의 승인·반려 거부(대소문자 무시, SUPER_ADMIN 포함), `PENDING_APPROVAL` 외 상태 반려 거부, 재저장 시 `requestedBy` 초기화
   16. `SdkKeyServiceTest` / `SdkClientAuthFilterTest`(+`EnforceTest`·`UnavailableTest`) / `SdkScopeIsolationTest` / `SdkAuthAuditThrottleTest` / `SdkEndpointAuthCoverageTest` (SDK 키 인증): 키 형식·해시 저장·원문 1회 반환, 유예 교체(두 키 모두 유효 → 만료 후 구 키 401)와 멱등 폐기, 인증이 동시 폐기·교체를 덮어쓰지 않음(lost update), PERMISSIVE의 키 없음 통과·집계 / ENFORCE의 401, 잘못된 키는 두 모드 모두 401, DB 장애 시 503 fail-closed, 감사 throttle·상한, 모든 SDK 핸들러의 ENFORCE·키 없음 401 전수 검사, 타 프로젝트 키의 스냅샷·시크릿(404)·하트비트·실행 보고·락·텔레메트리 접근 403/404, 빈 projectKey/envType 우회 차단
   17. `SdkClientAdminControllerTest` (키 관리 API) 및 SDK 스타터 테스트: 비 SUPER_ADMIN 403, ARCHIVED 프로젝트 등록·교체 409, 중복 409, 프로젝트 영구 삭제 시 SDK 행 정리, 운영자 읽기 전용 조회, 4개 `RestClient` 모두 헤더 부착, 401/403 시 텔레메트리 배치 폐기·ERROR 로그, 키 미설정 WARN 1회, 폐기 이름 재등록, 키 없는 요청 7일 정리
-  18. `ConfigBoundaryVerifierTest` / `DaramPolicyTest` / `SystemPolicyClientTest` / `PolicyReconcilerTest` (설정 경계): 배포 환경에서만 검증, 패키지 yml 리터럴·미설정 `${X:default}` 위반 판정과 환경 변수·시스템 속성·외부 파일 허용, WARN/STRICT/OFF 모드(STRICT 기동 실패), 로그에 값 비노출, 정책 타입·범위 위반 시 코드 폴백 + 버전당 WARN 1회, 카탈로그 충돌 선언 기동 실패, 스냅샷 currentValue→defaultValue→폴백 해석·버전별 캐시, 기동 요약 로그와 누락(WARN)·복구(INFO) 알림
+  18. `ConfigBoundaryVerifierTest` / `DaramPolicyTest` / `SystemPolicyClientTest` / `PolicyReconcilerTest` (설정 경계): 배포 환경에서만 검증, 패키지 yml 리터럴·미설정 `${X:default}` 위반 판정과 환경 변수·시스템 속성·외부 파일 허용, WARN/STRICT/OFF 모드(STRICT 기동 실패), 로그에 값 비노출, 정책 타입·범위 위반 시 코드 폴백 + 버전당 WARN 1회, 카탈로그 충돌 선언 기동 실패, 스냅샷 currentValue→defaultValue→폴백 해석·버전별 캐시, 기동 요약 로그와 누락(WARN)·복구(INFO) 알림, 자동 구성에서 첫 스냅샷 동기화 뒤 요약 출력(요약 전 갱신은 무로그), 대조기 비실패, deprecated `getJson` 파싱 실패 로그에 값 조각 비노출
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.

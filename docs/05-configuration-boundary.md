@@ -85,6 +85,13 @@ env:
 | `WARN` (기본) | 위반 항목마다 기동 시 WARN 1회(키 이름과 출처만, 값은 로그에 남기지 않음). 기동은 계속 |
 | `STRICT` | 위반 목록을 담아 기동 실패 |
 
+**지원하는 플레이스홀더 형태와 판정 세부:**
+
+- 값 **전체가** 하나의 `${ENV_NAME:default}` 또는 `${ENV_NAME}`일 때만 플레이스홀더로 봅니다. `http://${HOST}:8080`처럼 문자열 중간에 있는 플레이스홀더는 리터럴로 취급합니다(이미지 내부 파일이면 위반).
+- 참조 이름은 **정확히 같은 이름**의 환경 변수 또는 시스템 프로퍼티가 있는지로 확인합니다(relaxed binding 변환 없음).
+- `${X:default}`에서 `X`가 설정되지 않아 기본값이 쓰이면, 그 설정 파일이 외부 마운트 파일이어도 위반입니다.
+- 사용자가 `ConfigBoundaryVerifier` 빈을 직접 정의하면 SDK 기본 빈을 대체합니다. 이 경우 기동 시 `enforce()` 호출(STRICT 기동 실패 포함)은 사용자 책임입니다.
+
 ### WARN → STRICT 전환 절차
 
 1. overlay에 표준 환경 변수(`DARAM_SDK_ENV_TYPE`, `DARAM_SDK_MANAGEMENT_URL`)를 추가합니다(구 이미지에도 무해).
@@ -93,6 +100,11 @@ env:
 4. overlay의 `DARAM_SDK_CONFIG_BOUNDARY_MODE`를 `STRICT`로 바꾸고 재배포합니다.
 
 STRICT 실패 시 롤백은 값을 `WARN`으로 되돌리는 것으로 충분합니다.
+
+**롤아웃 주의:**
+
+- gitops overlay의 `env`를 바꾸면 Deployment 템플릿이 바뀌어 **pod가 재시작**됩니다. 배치 실행 시간대를 피해 반영합니다.
+- 소비 서비스 CI가 새 SDK로 빌드하려면 **daram-admin의 SDK 변경이 먼저 `main`에 머지**되어 있어야 합니다.
 
 ---
 
@@ -112,6 +124,7 @@ DaramPolicyCatalog myServicePolicies() {
 
 - 지원 타입: String, Integer, Long, Double, Boolean, Duration(초), 문자열 목록(쉼표 구분), Enum, JSON(`DaramPolicy.ofJson`).
 - 읽기: `SystemPolicyClient.get(NUM_OF_ROWS)`. 값 해석 순서는 스냅샷 `currentValue` → 스냅샷 `defaultValue` → 코드 선언 기본값입니다.
+  - `currentValue`가 `null`일 때만 다람 `defaultValue`로 넘어갑니다. `currentValue`가 **빈 문자열(공백)**이면 값 없음으로 보고 다람 `defaultValue`를 거치지 않고 **바로 코드 기본값**을 씁니다(기존 getter와 동일).
 - 값이 없거나 변환·검증에 실패하면 선언한 기본값으로 동작하고 키별 WARN이 남습니다. **정책 누락은 경고일 뿐 기동 실패가 아닙니다.** 다람이 연결되지 않아도 서비스는 선언 기본값으로 뜹니다.
 - 같은 키를 다른 타입·기본값으로 두 번 선언하면 기동 실패합니다(코드 버그).
 - 기존 `getString/getInt(key, default)`는 `@Deprecated`로 유지되며 동작은 같습니다. 카탈로그에 없는 키를 읽으면 키별 WARN 1회가 남습니다.
@@ -120,7 +133,7 @@ DaramPolicyCatalog myServicePolicies() {
 
 ## 6. 기동 요약 로그 읽는 법
 
-상태는 **로그로만** 노출합니다(Actuator health에 정책 키·설정 출처를 싣지 않음). 기동 시 INFO 1줄:
+상태는 **로그로만** 노출합니다(Actuator health에 정책 키·설정 출처를 싣지 않음). 기동 시 INFO 1줄을 **첫 스냅샷 동기화 시도 이후**에 남깁니다(동기화 리스너가 먼저 실행되도록 순서를 고정). 다람에 연결되지 않으면 동기화 타임아웃 뒤에 `snapshotVersion=none`으로 출력되며, 이는 실제 상태 그대로입니다. 요약 전에 도착한 스냅샷 갱신은 별도 로그 없이 요약에 반영됩니다.
 
 ```
 [Daram 설정] boundary={mode} deployed={bool} violations={n} snapshotVersion={v|none} declared={n} fallback={keys} missing={keys}
