@@ -9,7 +9,7 @@ import java.util.TreeSet;
 
 /**
  * Heartbeat body. Policy fields carry key names only, never values.
- * {@code null} policy lists mean "report unavailable" (server keeps its previous state);
+ * {@code null} policy lists mean "report unavailable" (server clears the stored report and shows unknown);
  * empty lists mean "reported, nothing declared".
  */
 public record HeartbeatPayload(String instanceId,
