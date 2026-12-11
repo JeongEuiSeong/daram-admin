@@ -71,16 +71,27 @@ public class SystemPolicyClient {
         Long version = snapshot != null ? snapshot.getVersion() : null;
         String key = policy.key();
 
+        // Lock-free fast path: a hit never touches a ConcurrentHashMap bin lock.
+        CachedResolution hit = cache.get(key);
+        if (hit != null && Objects.equals(hit.version(), version) && hit.policy().sameDeclaration(policy)) {
+            return (T) hit.resolution().value();
+        }
+
+        boolean[] fresh = {false};
         CachedResolution cached = cache.compute(key, (k, existing) -> {
             if (existing != null && Objects.equals(existing.version(), version)
                     && existing.policy().sameDeclaration(policy)) {
                 return existing;
             }
+            fresh[0] = true;
             return new CachedResolution(version, policy, policy.resolve(rawOf(snapshot, key), objectMapper));
         });
 
         PolicyResolution<T> resolution = (PolicyResolution<T>) cached.resolution();
-        logOnce(key, version, resolution);
+        if (fresh[0]) {
+            // WARN bookkeeping only when this call computed the resolution (once per version/declaration).
+            logOnce(key, version, resolution);
+        }
         return resolution.value();
     }
 
