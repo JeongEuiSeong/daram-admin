@@ -149,7 +149,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                 </div>
                 <h3 className="font-bold text-slate-900 text-sm">OTP 인증</h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  {otpInfo?.message || '스마트폰 인증 앱(Google Authenticator)에 표시된 6자리 번호를 입력하세요.'}
+                  {otpInfo?.message || '스마트폰 인증 앱에 표시된 6자리 번호를 입력하세요.'}
                 </p>
               </div>
 

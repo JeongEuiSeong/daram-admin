@@ -132,18 +132,18 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
   const statusBadge = (status: string) => {
     switch (status) {
       case 'DRAFT':
-        return <span className="bg-slate-100 text-slate-700 font-bold px-2.5 py-1 rounded-full text-xs">DRAFT</span>;
+        return <span className="bg-slate-100 text-slate-700 font-bold px-2.5 py-1 rounded-full text-xs">작성 중</span>;
       case 'VALIDATED':
-        return <span className="bg-emerald-100 text-emerald-700 font-bold px-2.5 py-1 rounded-full text-xs">VALIDATED</span>;
+        return <span className="bg-emerald-100 text-emerald-700 font-bold px-2.5 py-1 rounded-full text-xs">점검 통과</span>;
       case 'PENDING_APPROVAL':
-        return <span className="bg-amber-100 text-amber-800 font-bold px-2.5 py-1 rounded-full text-xs">PENDING APPROVAL</span>;
+        return <span className="bg-amber-100 text-amber-800 font-bold px-2.5 py-1 rounded-full text-xs">승인 대기</span>;
       case 'APPROVED':
-        return <span className="bg-blue-100 text-blue-800 font-bold px-2.5 py-1 rounded-full text-xs">APPROVED</span>;
+        return <span className="bg-blue-100 text-blue-800 font-bold px-2.5 py-1 rounded-full text-xs">승인됨</span>;
       case 'REJECTED':
       case 'VALIDATION_FAILED':
-        return <span className="bg-rose-100 text-rose-800 font-bold px-2.5 py-1 rounded-full text-xs">{status}</span>;
+        return <span className="bg-rose-100 text-rose-800 font-bold px-2.5 py-1 rounded-full text-xs">{status === 'REJECTED' ? '반려됨' : '점검 실패'}</span>;
       case 'PUBLISHED':
-        return <span className="bg-indigo-100 text-indigo-800 font-bold px-2.5 py-1 rounded-full text-xs">PUBLISHED</span>;
+        return <span className="bg-indigo-100 text-indigo-800 font-bold px-2.5 py-1 rounded-full text-xs">배포됨</span>;
       default:
         return <span>{status}</span>;
     }
