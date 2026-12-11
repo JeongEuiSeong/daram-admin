@@ -42,6 +42,14 @@ public class RuntimeInstanceEntity {
     @Column(name = "client_name", length = 48)
     private String clientName;
 
+    /** SDK가 보고한 선언 정책 키 목록(JSON 배열). null = 보고 없음. */
+    @Column(name = "declared_policy_keys", columnDefinition = "TEXT")
+    private String declaredPolicyKeysJson;
+
+    /** SDK가 보고한 폴백 정책 키 목록(JSON 배열). null = 보고 없음. */
+    @Column(name = "fallback_policy_keys", columnDefinition = "TEXT")
+    private String fallbackPolicyKeysJson;
+
     @Column(name = "last_heartbeat_at", nullable = false)
     @Builder.Default
     private Instant lastHeartbeatAt = Instant.now();

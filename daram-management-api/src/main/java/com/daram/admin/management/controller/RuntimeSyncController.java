@@ -11,6 +11,7 @@ import com.daram.admin.management.repository.SecretRepository;
 import com.daram.admin.management.sdkauth.SdkPrincipal;
 import com.daram.admin.management.sdkauth.SdkScopeGuard;
 import com.daram.admin.management.sdkauth.SdkScopeGuard.Scope;
+import com.daram.admin.management.service.PolicyKeyListCodec;
 import com.daram.admin.management.secret.DbEnvelopeSecretProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,6 +23,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 @RestController
@@ -36,6 +38,7 @@ public class RuntimeSyncController {
     private final SecretRepository secretRepository;
     private final SdkScopeGuard scopeGuard;
     private final ObjectMapper objectMapper;
+    private final PolicyKeyListCodec policyKeyCodec;
 
     /**
      * SDK가 기동 또는 업데이트 시 최신 불변 스냅샷을 조회
@@ -115,6 +118,11 @@ public class RuntimeSyncController {
         instance.setCurrentSnapshotVersion(request.getCurrentVersion());
         instance.setStatus("ACTIVE");
         instance.setLastHeartbeatAt(Instant.now());
+        // null(필드 생략)도 그대로 덮어써서, 구버전 SDK로 롤백하면 이전 보고가 지워진다.
+        instance.setDeclaredPolicyKeysJson(
+                policyKeyCodec.encode(request.getDeclaredPolicyKeys(), request.getInstanceId()));
+        instance.setFallbackPolicyKeysJson(
+                policyKeyCodec.encode(request.getFallbackPolicyKeys(), request.getInstanceId()));
         if (scope.authenticated()) {
             instance.setClientName(scope.clientName());
         }
@@ -169,6 +177,8 @@ public class RuntimeSyncController {
         private EnvironmentType envType;
         private String ipAddress;
         private Long currentVersion;
+        private List<String> declaredPolicyKeys;
+        private List<String> fallbackPolicyKeys;
     }
 
     public record SecretResolveResponse(String refId, String secretValue) {}
