@@ -45,15 +45,13 @@ export const App: React.FC = () => {
   });
 
   const toggleSidebarCollapsed = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
-      } catch {
-        // 저장 실패는 무시 (이번 접속에서만 적용)
-      }
-      return next;
-    });
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+    } catch {
+      // 저장 실패는 무시 (이번 접속에서만 적용)
+    }
   };
 
   // 세션 복원 및 확인

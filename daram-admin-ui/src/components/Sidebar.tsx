@@ -3,6 +3,15 @@ import { LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { AuthSessionUser } from '../types';
 import { NAV_ITEMS, NavTab } from '../navigation';
 
+const ROLE_LABELS: Record<AuthSessionUser['role'], string> = {
+  SUPER_ADMIN: '최고관리자',
+  PLATFORM_ADMIN: '플랫폼 관리자',
+  PROJECT_ADMIN: '프로젝트 관리자',
+  OPERATOR: '운영자',
+  APPROVER: '승인자',
+  VIEWER: '조회자',
+};
+
 interface SidebarProps {
   currentTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
@@ -26,8 +35,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     ? NAV_ITEMS
     : NAV_ITEMS.filter((item) => allowedCodeSet.has(item.menuCode));
 
-  const roleLabel =
-    currentUser.role === 'SUPER_ADMIN' ? '최고관리자' : currentUser.role === 'OPERATOR' ? '운영자' : '조회자';
+  const roleLabel = ROLE_LABELS[currentUser.role] ?? currentUser.role;
   const toggleLabel = collapsed ? '메뉴 펼치기' : '메뉴 접기';
   const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
 
@@ -53,6 +61,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={onToggleCollapsed}
           title={toggleLabel}
           aria-label={toggleLabel}
+          aria-expanded={!collapsed}
           className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
         >
           <ToggleIcon size={18} />
