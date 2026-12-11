@@ -66,6 +66,7 @@ flowchart TB
 | **SDK 보안** | **SDK 스타터 키 주입 & 인증 거부 대응** | `daram.sdk.client-key`(`DARAM_SDK_CLIENT_KEY`), `DaramRestClientFactory`, 속도 제한 ERROR 로그 | 4개 SDK HTTP 클라이언트(설정 동기화·시크릿·배치·텔레메트리)가 같은 헤더를 붙이고, 인증 거부를 조용히 삼키지 않고 운영자가 알아챌 수 있게 한다. 거부된 텔레메트리 배치는 재전송하지 않고 버려 정상 항목이 막히지 않게 한다 |
 | **보안 & 인가** | **자격증명 CORS 출처 화이트리스트 (`CorsProperties`)** | Spring Security `CorsConfigurationSource`, `@ConfigurationProperties` record, 정확 일치 `allowedOrigins` + `allowCredentials` | 기존 `allowedOriginPatterns("*")` + 자격증명 허용 조합은 임의 사이트의 Origin을 그대로 반사해 세션 쿠키를 실은 교차 출처 요청을 허용했다. 출처를 설정 목록(정확 일치)으로 제한하고 와일드카드를 버려 CSRF·데이터 탈취 경로를 닫는다 |
 | **SDK 보안** | **설정 경계 정의 & SDK 강제 (`ConfigBoundaryVerifier`, `DaramPolicy`/`DaramPolicyCatalog`)** | Spring Boot `Environment`/`PropertySource` 순회, Spring `Origin`·`ConfigurationPropertySources`(relaxed binding), 선언형 `DaramPolicy<T>` + `DaramPolicyCatalog` 빈, `SystemPolicyClient.get(policy)` 버전별 캐시, `PolicyReconciler` 기동 요약 로그, OFF/WARN/STRICT 모드 | 'k8s에 둘 값'과 '다람에 둘 값'의 경계가 문서뿐이라 `env-type`·`management-url`·`client-key` 같은 환경별 값이 이미지 yml에 박혀 배포되거나, 정책 기본값이 호출부마다 흩어져 다람 미등록 정책을 아무도 모르는 문제가 있었다. 기동 시 환경별 값의 출처를 검사해 위반을 알리고(STRICT는 기동 실패), 정책을 코드에 한 번만 선언해 다람 스냅샷과 대조·누락을 로그로 드러낸다. 값이 틀려도 서비스는 코드 폴백으로 계속 동작한다 |
+| **운영 가시성** | **정책 사용 현황 콘솔 (`PolicyUsageService`, `PolicyKeyListCodec`, `PolicyRemovalWarning`)** | SDK 하트비트에 선언·기본값 정책 키 보고, Flyway V9(`runtime_instances` JSON 텍스트 컬럼 2개), 5분 생존 인스턴스 집계 `GET /projects/{key}/policy-usage`(VIEWER+), React 정책·모니터링·배포 승인 화면, Draft JSON 클라이언트 비교 | 정책 누락을 서비스 로그로만 알 수 있어 운영자가 콘솔에서 "어느 서비스가 어떤 정책을 기대하는지"를 볼 수 없었고, 정책을 삭제 배포하면 해당 서비스가 조용히 코드 기본값으로 바뀌었다. 서비스가 정책 키 이름만 보고하게 해 콘솔에서 누락·기본값 동작을 서비스별로 보여 주고, 배포 승인 화면에서 기대 정책이 사라지는 변경을 미리 경고한다(차단 없음, 값은 어디에도 저장·노출하지 않음) |
 | **보안 & 인가** | **단일 인증 세션 기반 작업자 식별 일원화** | React Context, HttpOnly Session Cookie, Audit Trail Sync | 프로토타입 단계의 헤더 모의(Mock) 작업자 선택기를 완전 제거하고, 2FA 실로그인 세션 기반으로 작업자 신원을 일원화하여 금융 감사 추적의 무결성 보장 |
 | **보안 & 인가** | **권한 기반 화면별 등록/수정 가드 (Fine-grained RBAC UI Guard)** | React Props, RBAC Token Context, Backend RbacAccessInterceptor, MenuPermission (`canWrite`) | 조회 전용 운영자(`VIEWER_GROUP` 등)가 무단으로 비즈니스 정책이나 API 설정을 변경할 수 없도록 UI 등록/수정/삭제 버튼을 동적으로 비활성화하고, 비인가 REST 호출은 백엔드 인터셉터에서 403 Forbidden으로 2중 원천 차단 |
 | **형상 관리** | **Feature Flag & System Policy 동적 등록/수정/Kill-Switch** | React Modal, Draft Pipeline, Dynamic JSON State, In-line Editing | 코드 재배포 없이 런타임에 점진적 롤아웃(Canary), 화이트리스트 타겟팅, 긴급 Kill-Switch 및 타입 안전(String, Number, Boolean, JSON) 운영 정책을 실시간 등록/수정 |
@@ -255,11 +256,28 @@ flowchart TB
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
   - **값 비노출:** 검증기·리포터 로그는 속성 이름·출처만 출력해 `client-key` 같은 비밀값이 로그로 새지 않는다.
   - **폴백 비실패 원칙:** `resolve`는 예외를 던지지 않는다. 타입 불일치·범위 위반 값은 코드 폴백으로 대체하고 스냅샷 버전당 WARN을 한 번만 남겨, 잘못 저장된 정책이 서비스 장애로 번지지 않는다. 다람 미연결·정책 미등록이어도 코드 폴백으로 동작한다.
-  - **로그 전용 노출(결정):** 서비스별 actuator 엔드포인트나 관리 콘솔 표시는 만들지 않았다. 새 인증·노출 표면을 늘리지 않고, 이미 수집 중인 로그로 운영자가 확인하게 했다. 관리 콘솔에 누락 정책을 보여 주는 안은 명시적 후속 과제로 남긴다.
+  - **로그 전용 노출(결정):** 서비스별 actuator 엔드포인트나 관리 콘솔 표시는 만들지 않았다. 새 인증·노출 표면을 늘리지 않고, 이미 수집 중인 로그로 운영자가 확인하게 했다. 관리 콘솔 표시는 이후 C안(아래 3.2.6-C)으로 추가했다.
   - **WARN → STRICT 전환:** 기본 WARN은 기동을 막지 않아 도입 위험이 없고, STRICT는 위반 시에만 기동을 실패시켜 잘못된 환경 값이 운영에 배포되는 것을 막는다. 배포 환경이 아니면(로컬·테스트) 검증하지 않는다.
   - **대조기 비실패:** `PolicyReconciler`는 예외를 던지지 않는다. `report()`가 `null`이거나 목록이 `null`이어도 빈 값으로 처리하고(null-safe report), 기동 요약·스냅샷 대조는 `try/catch`로 감싸 실패 시 예외 타입만 WARN으로 남긴다(guarded summary). 스냅샷 갱신 리스너 예외도 `LocalSnapshotStore`에서 격리돼 스냅샷 반영을 막지 않는다.
   - **요약은 첫 동기화 이후:** 두 `ApplicationReadyEvent` 리스너가 빈 정의 순서로 실행되면서 새 pod(로컬 캐시가 emptyDir)마다 요약이 `snapshotVersion=none missing=[전체]`와 거짓 누락 WARN을 남기고, 곧바로 "복구" INFO가 이어지는 문제가 있었다. `ConfigurationSyncClient.onStartup`에 `@Order(0)`, 요약에 `@Order(LOWEST_PRECEDENCE)`를 명시해 순서를 고정했다(무주석 리스너도 LOWEST이므로 양쪽 모두 명시해야 정의 순서에 좌우되지 않는다). 요약 전에 도착한 스냅샷 갱신은 기준선만 조용히 갱신한다. 다람이 내려가 있으면 동기화 타임아웃 뒤 `snapshotVersion=none`으로 출력되며, 이는 실제 상태 그대로다.
   - **회귀 방지:** 속성 출처 판정, 모드별 동작, 값 비노출, 카탈로그 충돌, 폴백·캐시·누락/복구 로그, 실제 자동 구성에서 요약이 첫 동기화 뒤에 찍히는 순서를 스타터 테스트로 고정한다(스타터 90개).
+
+#### 3.2.6-C. 정책 사용 현황 콘솔 (설정 경계 C안)
+
+- **존재 이유 (Problem & Why):** 설정 경계 B안은 누락·기본값 동작을 서비스 로그로만 드러냈다. 운영자가 콘솔에서 정책을 삭제 배포해도 그 정책을 읽는 서비스가 있는지 알 수 없어, 삭제 즉시 해당 서비스가 조용히 코드 기본값으로 바뀌었다. 여러 서비스·여러 인스턴스를 로그 검색 없이 한 화면에서 확인할 방법이 필요했다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **SDK 보고:** `HeartbeatPayload.of(...)`가 `declaredPolicyKeys`(카탈로그 선언 키)와 `fallbackPolicyKeys`(`usingFallback − missingInSnapshot`, 즉 스냅샷엔 있으나 값 오류로 기본값 동작)를 추가한다. `null`은 보고 실패·미상, `[]`는 선언 없음으로 구분한다. 키 이름만 보내고 값은 보내지 않는다.
+  - **저장(A안):** Flyway V9가 `runtime_instances`에 `declared_policy_keys`·`fallback_policy_keys`(TEXT, JSON 배열)를 추가한다. `PolicyKeyListCodec`이 공백 제거·중복 제거·정렬 후 128자 초과 키를 버리고 500개로 자른다(잘림은 개수만 WARN). 보고가 `null`이면 컬럼을 NULL로 덮어써 낡은 값이 남지 않는다.
+  - **집계 API:** `GET /api/v1/projects/{projectKey}/policy-usage?envType=`(VIEWER+, 비멤버 403, 없는 프로젝트 404, `envType` 누락 400)가 최근 5분 안에 하트비트가 있는 인스턴스를 `client_name`별로 묶어(이름 없으면 "(이름 없음)") 선언·기본값 키의 합집합을 만들고, 최신 배포 스냅샷에 없는 선언 키를 `missingKeys`로 계산한다.
+  - **콘솔:** 정책 화면에 "서비스가 기대하는 정책" 패널과 "사용 서비스" 열, 모니터링 화면에 "정책 상태"(정상/누락/기본값/알 수 없음) 열, 배포 승인 화면에 `PolicyRemovalWarning`을 둔다. 경고는 Draft JSON의 `systemPolicies` 키와 `declaredKeys`를 클라이언트에서 비교해 "이번 변경으로 삭제"와 "이미 다람에 없음"을 구분한다.
+- **적용 기술 및 라이브러리 (Tech Stack):** Spring MVC·Spring Data JPA, Flyway, Jackson, 기존 `@ProjectScoped` 인터셉터 기반 RBAC, React 18 + TypeScript. 새 라이브러리 도입 없음.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - **하트비트 비차단:** SDK의 정책 키 보고 실패는 `null`로 처리되고 하트비트 자체는 항상 전송되며, 서버는 보고 내용과 무관하게 항상 200을 돌려준다. 잘못된 보고로 인스턴스 등록·생존 갱신이 막히지 않는다.
+  - **값 비노출:** 하트비트·DB·API 응답·로그에는 키 이름만 있다. 정리 과정의 WARN도 개수만 남긴다.
+  - **경고만, 차단 없음:** 배포 경고는 승인 흐름을 막지 않고, 사용 현황 조회가 실패해도 배포는 가능하다. 로딩·실패 중에는 "선언한 서비스 없음"으로 단정하지 않고 `—`/`조회 실패`를 표시한다.
+  - **깨진 스냅샷 격리:** 최신 스냅샷 JSON이 손상되면 `missingKeys=[]`로 처리하고 WARN만 남겨 화면 전체가 실패하지 않는다.
+  - **구 SDK 호환:** 필드 없는 하트비트는 컬럼 NULL로 저장돼 "알 수 없음"으로 보이며, 서비스가 내려가면 5분 뒤 목록에서 사라진다.
+  - **회귀 방지:** `HeartbeatPayloadTest`·`PolicyKeyListCodecTest`·`HeartbeatPolicyReportTest`·`PolicyUsageControllerTest`로 보고 의미(null/[]), 정규화·상한, 항상 200, 권한(403/404/400)과 집계를 고정한다.
 
 ---
 
@@ -368,6 +386,8 @@ flowchart TB
 | **CORS Policy** | 정확 일치 출처 화이트리스트(`daram.security.cors.allowed-origins`) + 자격증명 허용, k8s 기본 전부 거부 | 세션 쿠키 인증이라 자격증명 허용은 필요하지만, 와일드카드 패턴과 함께 쓰면 임의 출처를 반사한다. 운영 UI는 같은 출처로 서비스되므로 운영 기본값을 비워 두는 편이 가장 안전하고, 필요할 때만 환경 변수로 출처를 추가한다. CSRF 토큰 도입은 같은 출처 SPA 구조에서 별도 과제로 남긴다 |
 | **Config Boundary Exposure** | 로그 전용 노출(`PolicyReconciler` 요약·누락 WARN), actuator·콘솔 표시 배제 | 서비스마다 actuator 엔드포인트를 열면 인증·노출 범위를 서비스별로 따로 관리해야 하고 공격 표면이 늘어난다. 운영자는 이미 로그를 수집하므로 기동 요약 한 줄과 변경 시 WARN/INFO로 충분하다. 관리 콘솔 표시(누락 정책 목록)는 후속 과제로 분리했다 |
 | **Policy Declaration** | 코드 선언형 `DaramPolicy<T>` + 카탈로그 빈 (호출부 `(key, default)` 폐기) | 호출부마다 기본값을 적으면 같은 키의 기본값이 갈라지고 누락을 대조할 대상이 없다. 한 곳의 선언은 타입·범위 검증·코드 폴백·다람 대조의 기준이 되며, 충돌 선언은 기동 시 실패시킨다. 기존 API는 `@Deprecated`로 유지해 점진 이전을 허용한다 |
+| **Policy Report Storage** | 인스턴스 행 JSON 컬럼(A안) vs 선언 전용 테이블 | 선언 전용 테이블은 서비스·환경·키 단위 행의 생성·삭제 시점과 인스턴스 소멸 시 정리(GC)를 따로 설계해야 한다. 하트비트가 이미 인스턴스 행을 갱신하므로 같은 행에 JSON 배열 TEXT 컬럼 두 개를 두면 생존 기준(5분)과 보고 수명이 자동으로 일치하고, 인스턴스가 사라지면 보고도 함께 사라진다. 키 목록은 표시용이라 키 단위 질의가 필요 없어 TEXT로 충분하며(H2·PostgreSQL 공통), 대신 500개·128자 상한을 둔다 |
+| **Deploy Safeguard** | 배포 경고만, 차단 없음 | 정책 삭제는 정당한 정리일 수 있고(서비스는 코드 기본값으로 계속 동작), 보고가 늦거나 구 SDK라 "알 수 없음"인 서비스 때문에 승인을 막으면 운영 흐름이 깨진다. 4-eyes 승인자가 같은 경고를 보고 판단하게 하되 차단은 하지 않는다. 계산은 Draft JSON과 사용 현황을 이미 가진 클라이언트에서 해 서버 변경이 없다 |
 | **Environment Variable Naming** | Spring relaxed binding 표준 이름(`DARAM_SDK_ENV_TYPE` 등) + `Origin` 기반 출처 판정 | 별도 커스텀 이름을 정하지 않고 Spring이 이미 같은 속성으로 바인딩하는 표준 환경 변수 이름을 그대로 쓰면 k8s 매니페스트가 단순하고, `Origin`으로 값이 yml 리터럴인지 외부 주입인지 값을 읽지 않고도 구분할 수 있다 |
 | **Container & Orchestration** | Maven Jib, Private GHCR, k3s, Traefik Gateway API, ArgoCD, HPA v2 | 로컬 Docker 데몬 없는 ARM64 OCI 이미지 빌드, `ingress-nginx` 은퇴에 따른 표준 Gateway API(`HTTPRoute`) 라우팅, GitOps Pull 자동 배포(ArgoCD) 및 CPU 기반 오토스케일링 구현 |
 
@@ -375,7 +395,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **287개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 190개, `daram-sdk-spring-boot-starter` 90개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **317개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 214개, `daram-sdk-spring-boot-starter` 96개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -410,6 +430,7 @@ flowchart TB
   16. `SdkKeyServiceTest` / `SdkClientAuthFilterTest`(+`EnforceTest`·`UnavailableTest`) / `SdkScopeIsolationTest` / `SdkAuthAuditThrottleTest` / `SdkEndpointAuthCoverageTest` (SDK 키 인증): 키 형식·해시 저장·원문 1회 반환, 유예 교체(두 키 모두 유효 → 만료 후 구 키 401)와 멱등 폐기, 인증이 동시 폐기·교체를 덮어쓰지 않음(lost update), PERMISSIVE의 키 없음 통과·집계 / ENFORCE의 401, 잘못된 키는 두 모드 모두 401, DB 장애 시 503 fail-closed, 감사 throttle·상한, 모든 SDK 핸들러의 ENFORCE·키 없음 401 전수 검사, 타 프로젝트 키의 스냅샷·시크릿(404)·하트비트·실행 보고·락·텔레메트리 접근 403/404, 빈 projectKey/envType 우회 차단
   17. `SdkClientAdminControllerTest` (키 관리 API) 및 SDK 스타터 테스트: 비 SUPER_ADMIN 403, ARCHIVED 프로젝트 등록·교체 409, 중복 409, 프로젝트 영구 삭제 시 SDK 행 정리, 운영자 읽기 전용 조회, 4개 `RestClient` 모두 헤더 부착, 401/403 시 텔레메트리 배치 폐기·ERROR 로그, 키 미설정 WARN 1회, 폐기 이름 재등록, 키 없는 요청 7일 정리
   18. `ConfigBoundaryVerifierTest` / `DaramPolicyTest` / `SystemPolicyClientTest` / `PolicyReconcilerTest` (설정 경계): 배포 환경에서만 검증, 패키지 yml 리터럴·미설정 `${X:default}` 위반 판정과 환경 변수·시스템 속성·외부 파일 허용, WARN/STRICT/OFF 모드(STRICT 기동 실패), 로그에 값 비노출, 정책 타입·범위 위반 시 코드 폴백 + 버전당 WARN 1회, 카탈로그 충돌 선언 기동 실패, 스냅샷 currentValue→defaultValue→폴백 해석·버전별 캐시, 기동 요약 로그와 누락(WARN)·복구(INFO) 알림, 자동 구성에서 첫 스냅샷 동기화 뒤 요약 출력(요약 전 갱신은 무로그), 대조기 비실패, deprecated `getJson` 파싱 실패 로그에 값 조각 비노출
+  19. `HeartbeatPayloadTest` / `PolicyKeyListCodecTest` / `HeartbeatPolicyReportTest` / `PolicyUsageControllerTest` (정책 사용 현황 콘솔): 하트비트 보고의 null(보고 실패)·빈 목록(선언 없음) 구분과 `fallback = usingFallback − missing`, 목록 정규화(공백 제거·중복 제거·정렬·128자 초과 제거·500개 상한)와 개수만 남기는 WARN, null 보고의 컬럼 NULL 덮어쓰기, 비정상 보고에도 하트비트 항상 200, policy-usage의 VIEWER+ 읽기·비멤버 403·없는 프로젝트 404·`envType` 누락 400, 5분 생존 기준과 서비스별 합집합·`(이름 없음)` 묶음, 최신 스냅샷 대비 누락 계산·손상 스냅샷 시 빈 누락, 값 비노출
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.
