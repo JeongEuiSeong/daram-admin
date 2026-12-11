@@ -39,9 +39,9 @@
 ### 1.2. 설정 거버넌스, 시크릿 & 스냅샷 배포 파이프라인
 - **3단계 계층 구조 (`External System` $\rightarrow$ `API Group` $\rightarrow$ `API Definition`):**
   - 시스템 단위의 `baseUrl`, 인증 방식(`NO_AUTH`, `API_KEY`, `BEARER`, `BASIC`, `OAUTH2_CLIENT_CREDENTIALS` — 백엔드 `AuthType` enum과 1:1) 및 연결 시크릿(`secretReference`), 기본 Resilience4j 설정을 API 단위(인증 방식·`secretRefId`·Content-Type·헤더)로 상속/오버라이드 관리 ([ApiConfigPage.tsx](file:///Users/jes/workspace/daram-admin/daram-admin-ui/src/pages/ApiConfigPage.tsx)).
-- **Feature Flags & System Policies:**
-  - **Feature Flags:** 결정론적 해시(`HashUtil.calculateUserBucket`) 기반 퍼센트 롤아웃(0~100%), 화이트리스트 사용자/그룹 타깃팅, Kill-Switch 토글 ([FeatureFlagClient.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/flag/FeatureFlagClient.java)).
-  - **System Policies:** `STRING`, `NUMBER`, `BOOLEAN`, `JSON` 타입 안전 런타임 정책 동적 조회 ([SystemPolicyClient.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/policy/SystemPolicyClient.java)).
+- **기능 켜기/끄기(Feature Flags) & 운영 설정값(System Policies):** (콘솔 메뉴 이름은 새 이름, 괄호는 백엔드 데이터 모델명)
+  - **기능 스위치(Feature Flag):** 결정론적 해시(`HashUtil.calculateUserBucket`) 기반 퍼센트 롤아웃(0~100%), 화이트리스트 사용자/그룹 타깃팅, Kill-Switch 토글 ([FeatureFlagClient.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/flag/FeatureFlagClient.java)).
+  - **운영 설정값(System Policy):** `STRING`, `NUMBER`, `BOOLEAN`, `JSON` 타입 안전 런타임 정책 동적 조회 ([SystemPolicyClient.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/policy/SystemPolicyClient.java)).
 - **Draft $\rightarrow$ 정적 검증 $\rightarrow$ 승인(PROD) $\rightarrow$ Immutable Snapshot Publish & 1-Click Rollback:**
   - 변경 사항은 Draft 상태로 저장 후 정적 검증을 통과해야 배포 가능하며, `PROD` 환경은 승인 워크플로(`REQUEST_APPROVAL` $\rightarrow$ `APPROVE`/`REJECT`)를 거칩니다.
   - 배포 시 SHA-256 무결성 해시가 부여된 불변 스냅샷으로 저장되며, 과거 버전으로 1-Click 롤백을 지원합니다.
@@ -107,7 +107,7 @@
 | **설정 / 스냅샷** | `/api/v1/configs/{projectKey}/{envType}` | `GET/POST /draft`, `POST /validate`, `POST /request-approval`, `POST /approve`, `POST /reject`, `POST /publish`, `POST /rollback/{targetVersion}`, `GET /snapshots`, `GET /snapshots/latest` | 세션 + RBAC |
 | **시크릿** | `/api/v1/secrets/{projectKey}/{envType}` | `GET /`, `POST /` (등록/키 회전), `DELETE /{refId}` | 세션 + RBAC |
 | **모니터링 / 감사** | `/api/v1/monitoring`, `/api/v1/audit-logs` | `GET /monitoring/summary`, `/records`, `/records/{id}/payload`, `GET /audit-logs` | 세션 + RBAC |
-| **배치 거버넌스** | `/api/v1/batches` | `GET/POST /{proj}/{env}`, `PUT/DELETE /{proj}/{env}/{jobKey}`, `PATCH .../toggle`, `POST .../trigger`, `POST .../executions/{execId}/stop`, `GET .../executions`, `GET /cron-preview` | 세션 + RBAC |
+| **정기 작업(배치 거버넌스)** | `/api/v1/batches` | `GET/POST /{proj}/{env}`, `PUT/DELETE /{proj}/{env}/{jobKey}`, `PATCH .../toggle`, `POST .../trigger`, `POST .../executions/{execId}/stop`, `GET .../executions`, `GET /cron-preview` | 세션 + RBAC |
 | **SDK 클라이언트 관리** | `/api/v1/admin/projects/{projectKey}/sdk-clients` | `GET /` (`{clients, keyless}`), `POST /` (등록 + 첫 키 발급, 201, 응답에 `rawKey` 1회), `POST /{id}/rotate` (`graceHours`), `POST /{id}/revoke`. 감사 액션 `SDK_CLIENT_CREATE`, `SDK_KEY_ROTATE`, `SDK_CLIENT_REVOKE` | `SUPER_ADMIN` 전용 |
 | **SDK 클라이언트 조회 (멤버)** | `/api/v1/projects/{projectKey}/sdk-clients` | `GET /` (이름·상태·마지막 사용 시각만, 읽기 전용) | 세션 + 프로젝트 역할 |
 | **SDK 동기화** | `/api/v1/sync`, `/api/v1/sync/batch`, `/api/v1/telemetry` | `GET /sync/snapshot`, `/sync/version`, `POST /sync/heartbeat`, `GET /sync/secret/{refId}`, `POST /sync/batch/register`, `GET /sync/batch/configs`, `POST /sync/batch/commands/claim`, `/executions/report`, `/locks/acquire`, `/locks/release`, `POST /telemetry/ingest` | SDK 클라이언트 키(`X-Daram-Client-Key`) — 세션 인증 제외 경로(`PUBLIC_PATHS`)이며 `SdkClientAuthFilter`가 인증, 키의 프로젝트·환경 범위 강제 |

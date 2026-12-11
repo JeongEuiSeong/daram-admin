@@ -13,9 +13,9 @@
 +----------------------------------------------------------------+
 | Admin Web UI (React/Vite/Tailwind)                            |
 |  - 프로젝트/환경/외부 연동 계층 관리 (System -> Group -> API)    |
-|  - Feature Flag / System Policy / Secret Reference              |
-|  - Draft / 정적 검증 / PROD 승인 / 불변 Snapshot 배포 / 롤백     |
-|  - API 모니터링 / Test Console / 감사 로그 (Audit Logs)          |
+|  - 기능 켜기/끄기 / 운영 설정값 / 보안 키                        |
+|  - 설정 변경·배포 / 저장 전 점검 / PROD 승인 / 배포 이력·되돌리기 |
+|  - 호출 기록 / 연동 테스트 / 작업 기록                           |
 +-------------------------------+--------------------------------+
                                 |
                          Management API (Spring Boot 3.3 / Java 17)

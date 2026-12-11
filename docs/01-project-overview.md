@@ -57,7 +57,7 @@ flowchart TB
 | 모듈 / 디렉토리 | 빌드 포함([pom.xml](file:///Users/jes/workspace/daram-admin/pom.xml)) | 기본 포트 | 역할 및 책임 |
 | :--- | :---: | :---: | :--- |
 | [`daram-common`](file:///Users/jes/workspace/daram-admin/daram-common/pom.xml) | O | - | 공통 도메인 모델(`ConfigurationSnapshot`, `BatchConfigSyncDto` 등), Enum, AES-GCM/SHA-256/민감정보 마스킹 유틸 |
-| [`daram-management-api`](file:///Users/jes/workspace/daram-admin/daram-management-api/pom.xml) | O | `8080` | Control Plane 백엔드 (인증/2FA/RBAC, 설정 머징/검증/승인/스냅샷, 시크릿 봉투 암호화, 텔레메트리 수집, 배치 거버넌스 & 중앙 DB 락) |
+| [`daram-management-api`](file:///Users/jes/workspace/daram-admin/daram-management-api/pom.xml) | O | `8080` | Control Plane 백엔드 (인증/2FA/RBAC, 설정 머징/검증/승인/스냅샷, 시크릿 봉투 암호화, 텔레메트리 수집, 정기 작업 거버넌스 & 중앙 DB 락) |
 | [`daram-sdk-spring-boot-starter`](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/pom.xml) | O | - | 각 서비스에 탑재하는 임베디드 Spring Boot Starter SDK (동기화, `@Idempotent`, Outbox, Saga, `PartnerApiClient`, `@DaramBatchJob`) |
 | [`daram-test-agent`](file:///Users/jes/workspace/daram-admin/daram-test-agent/pom.xml) | O | `8089` | 폐쇄망/특정 네트워크 존에서 DNS/TCP/TLS 연결 진단 및 사전 API 테스트를 수행하는 독립 에이전트 |
 | [`daram-admin-ui`](file:///Users/jes/workspace/daram-admin/daram-admin-ui/package.json) | 별도(Vite) | `3000` | React 18 + TypeScript + TailwindCSS 기반 관리자 웹 콘솔 (13개 RBAC 메뉴 제공) |
