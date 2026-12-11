@@ -23,6 +23,7 @@ import com.daram.admin.sdk.saga.MemorySagaStateStore;
 import com.daram.admin.sdk.saga.SagaCoordinator;
 import com.daram.admin.sdk.saga.SagaStateStore;
 import com.daram.admin.sdk.policy.DaramPolicyCatalog;
+import com.daram.admin.sdk.policy.PolicyReconciler;
 import com.daram.admin.sdk.policy.SystemPolicyClient;
 import com.daram.admin.sdk.resilience.DaramResilienceExecutor;
 import com.daram.admin.sdk.sync.ConfigurationSyncClient;
@@ -123,6 +124,16 @@ public class DaramAutoConfiguration {
     public SystemPolicyClient systemPolicyClient(LocalSnapshotStore localSnapshotStore, ObjectMapper daramObjectMapper,
                                                  ObjectProvider<DaramPolicyCatalog> catalogs) {
         return new SystemPolicyClient(localSnapshotStore, daramObjectMapper, catalogs.orderedStream().toList());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public PolicyReconciler policyReconciler(SystemPolicyClient systemPolicyClient,
+                                             ConfigBoundaryVerifier configBoundaryVerifier,
+                                             LocalSnapshotStore localSnapshotStore) {
+        PolicyReconciler reconciler = new PolicyReconciler(systemPolicyClient, configBoundaryVerifier, localSnapshotStore);
+        localSnapshotStore.addUpdateListener(reconciler::onSnapshotUpdated);
+        return reconciler;
     }
 
     @Bean

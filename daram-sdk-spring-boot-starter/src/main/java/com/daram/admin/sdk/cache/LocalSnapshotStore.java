@@ -10,7 +10,10 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 @Component
 @Slf4j
@@ -19,6 +22,7 @@ public class LocalSnapshotStore {
     private final AtomicReference<ConfigurationSnapshot> memoryCache = new AtomicReference<>();
     private final Path localDiskPath;
     private final ObjectMapper objectMapper;
+    private final List<Consumer<ConfigurationSnapshot>> updateListeners = new CopyOnWriteArrayList<>();
 
     public LocalSnapshotStore(DaramSdkProperties properties, ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
@@ -47,6 +51,19 @@ public class LocalSnapshotStore {
         memoryCache.set(newSnapshot);
         saveToDisk(newSnapshot);
         log.info("Local snapshot updated to version {} (ID: {})", newSnapshot.getVersion(), newSnapshot.getSnapshotId());
+        for (Consumer<ConfigurationSnapshot> listener : updateListeners) {
+            try {
+                listener.accept(newSnapshot);
+            } catch (Exception e) {
+                // 값 노출 방지를 위해 예외 타입만 기록
+                log.warn("Snapshot update listener failed: {}", e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    /** 스냅샷 저장 직후 등록 순서대로 호출되는 리스너를 등록한다. 리스너 예외는 격리된다. */
+    public void addUpdateListener(Consumer<ConfigurationSnapshot> listener) {
+        updateListeners.add(listener);
     }
 
     private void loadFromDisk() {
