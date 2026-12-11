@@ -59,6 +59,8 @@
   - 수신처가 여러 곳인 경우(웹훅 Fan-out) `destinationTopic`별로 행을 쪼개어 발행하면 수신처별 실패/재시도를 독립 격리할 수 있습니다.
 - **분산 Saga 오케스트레이터 (`SagaCoordinator`):**
   - Fluent Builder DSL(`step().action().compensate()`)로 다단계 분산 로직 정의, 중간 단계 예외 시 기완료된 단계들을 역순(LIFO)으로 자동 보상 롤백.
+- **설정 경계 강제 (`ConfigBoundaryVerifier`, `DaramPolicy`/`DaramPolicyCatalog`):**
+  - 배포 환경에서 `daram.sdk.env-type`·`management-url`·`client-key`가 환경 변수·시스템 속성·커맨드라인·외부 파일에서 왔는지 기동 시 검사하고(OFF/WARN/STRICT, STRICT는 기동 실패), 정책은 `DaramPolicy<T>`로 코드에 한 번 선언해 `SystemPolicyClient.get(policy)`로 읽습니다. 다람 스냅샷 대비 누락은 `PolicyReconciler`가 로그로만 알립니다. 운영 기준은 [05. 설정 경계 기준](file:///Users/jes/workspace/daram-admin/docs/05-configuration-boundary.md)을 참고하세요.
 - **외부 연동 래퍼 (`PartnerApiClient` & `DaramResilienceExecutor`):**
   - 스냅샷 기반 URL/헤더/인증 자동 주입(Secret Resolver 연동), Resilience4j CircuitBreaker + Retry 적용, 비동기 호출 텔레메트리 버퍼링 전송([HttpTelemetryPublisher.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/telemetry/HttpTelemetryPublisher.java)).
 

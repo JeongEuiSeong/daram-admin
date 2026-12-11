@@ -65,6 +65,7 @@ flowchart TB
 | **SDK 보안** | **SDK 클라이언트 키 수명주기 관리 (발급·교체·폐기, 최고관리자 콘솔)** | `/api/v1/admin/projects/{key}/sdk-clients`, `PESSIMISTIC_WRITE` 직렬화, 유예 교체(1~168h), 1회성 키 표시 모달, 키 없는 요청 24시간 집계 표, 운영자 읽기 전용 화면 | 키는 발급 시 한 번만 원문을 보여주고 해시만 저장하므로 유출·퇴사 시 즉시 폐기와 무중단 교체 수단이 필요하다. 교체 중 유예 기간에는 구·신 키를 모두 허용해 서비스 재배포 순서에 의존하지 않게 하고, 키 정보는 SUPER_ADMIN만 다루며 운영자는 이름·상태·마지막 사용 시각만 본다 |
 | **SDK 보안** | **SDK 스타터 키 주입 & 인증 거부 대응** | `daram.sdk.client-key`(`DARAM_SDK_CLIENT_KEY`), `DaramRestClientFactory`, 속도 제한 ERROR 로그 | 4개 SDK HTTP 클라이언트(설정 동기화·시크릿·배치·텔레메트리)가 같은 헤더를 붙이고, 인증 거부를 조용히 삼키지 않고 운영자가 알아챌 수 있게 한다. 거부된 텔레메트리 배치는 재전송하지 않고 버려 정상 항목이 막히지 않게 한다 |
 | **보안 & 인가** | **자격증명 CORS 출처 화이트리스트 (`CorsProperties`)** | Spring Security `CorsConfigurationSource`, `@ConfigurationProperties` record, 정확 일치 `allowedOrigins` + `allowCredentials` | 기존 `allowedOriginPatterns("*")` + 자격증명 허용 조합은 임의 사이트의 Origin을 그대로 반사해 세션 쿠키를 실은 교차 출처 요청을 허용했다. 출처를 설정 목록(정확 일치)으로 제한하고 와일드카드를 버려 CSRF·데이터 탈취 경로를 닫는다 |
+| **SDK 보안** | **설정 경계 정의 & SDK 강제 (`ConfigBoundaryVerifier`, `DaramPolicy`/`DaramPolicyCatalog`)** | Spring Boot `Environment`/`PropertySource` 순회, Spring `Origin`·`ConfigurationPropertySources`(relaxed binding), 선언형 `DaramPolicy<T>` + `DaramPolicyCatalog` 빈, `SystemPolicyClient.get(policy)` 버전별 캐시, `PolicyReconciler` 기동 요약 로그, OFF/WARN/STRICT 모드 | 'k8s에 둘 값'과 '다람에 둘 값'의 경계가 문서뿐이라 `env-type`·`management-url`·`client-key` 같은 환경별 값이 이미지 yml에 박혀 배포되거나, 정책 기본값이 호출부마다 흩어져 다람 미등록 정책을 아무도 모르는 문제가 있었다. 기동 시 환경별 값의 출처를 검사해 위반을 알리고(STRICT는 기동 실패), 정책을 코드에 한 번만 선언해 다람 스냅샷과 대조·누락을 로그로 드러낸다. 값이 틀려도 서비스는 코드 폴백으로 계속 동작한다 |
 | **보안 & 인가** | **단일 인증 세션 기반 작업자 식별 일원화** | React Context, HttpOnly Session Cookie, Audit Trail Sync | 프로토타입 단계의 헤더 모의(Mock) 작업자 선택기를 완전 제거하고, 2FA 실로그인 세션 기반으로 작업자 신원을 일원화하여 금융 감사 추적의 무결성 보장 |
 | **보안 & 인가** | **권한 기반 화면별 등록/수정 가드 (Fine-grained RBAC UI Guard)** | React Props, RBAC Token Context, Backend RbacAccessInterceptor, MenuPermission (`canWrite`) | 조회 전용 운영자(`VIEWER_GROUP` 등)가 무단으로 비즈니스 정책이나 API 설정을 변경할 수 없도록 UI 등록/수정/삭제 버튼을 동적으로 비활성화하고, 비인가 REST 호출은 백엔드 인터셉터에서 403 Forbidden으로 2중 원천 차단 |
 | **형상 관리** | **Feature Flag & System Policy 동적 등록/수정/Kill-Switch** | React Modal, Draft Pipeline, Dynamic JSON State, In-line Editing | 코드 재배포 없이 런타임에 점진적 롤아웃(Canary), 화이트리스트 타겟팅, 긴급 Kill-Switch 및 타입 안전(String, Number, Boolean, JSON) 운영 정책을 실시간 등록/수정 |
@@ -240,6 +241,25 @@ flowchart TB
 
 ---
 
+### 3.2.6. 설정 경계 정의 & SDK 강제 (k8s ↔ 다람)
+
+- **존재 이유 (Problem & Why):** SDK를 쓰는 서비스의 설정이 'k8s(부트스트랩·환경별 값)'와 '다람(운영 중 승인·감사를 거쳐 바꾸는 정책)' 중 어디에 있어야 하는지가 문서 합의에 그쳤다. 그 결과 환경마다 달라야 할 `daram.sdk.env-type`·`management-url`이 이미지 yml 리터럴로 배포돼 DEV 이미지가 운영에서 DEV 스냅샷을 읽을 수 있었고, 정책 기본값이 `getInt("rate_limit_tps", 100)`처럼 호출부마다 중복돼 다람 콘솔에 정책이 등록됐는지 서비스 쪽에서 알 방법이 없었다. 운영자 기준은 [설정 경계 기준 문서](file:///Users/jes/workspace/daram-admin/docs/05-configuration-boundary.md)에 둔다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **경계 검증기:** [ConfigBoundaryVerifier.java](file:///Users/jes/workspace/daram-admin/daram-sdk-spring-boot-starter/src/main/java/com/daram/admin/sdk/config/boundary/ConfigBoundaryVerifier.java)가 배포 환경(`daram.sdk.config-boundary.deployed` 또는 `KUBERNETES_SERVICE_HOST`)에서만 동작해, 환경별 3개 속성(`env-type`, `management-url`, `client-key`)이 환경 변수·시스템 속성·커맨드라인·외부 파일에서 왔는지 확인한다. 패키지된 classpath yml의 리터럴이나 값이 없는 `${X:default}` 기본값 폴백은 위반이다. 속성의 출처는 Spring `Origin`으로 판정하고 로그에는 속성 이름과 출처 종류만 남기며 값은 남기지 않는다.
+  - **모드:** OFF / WARN(기본) / STRICT. 기존 서비스를 한 번에 막지 않으려고 WARN으로 위반을 먼저 드러내고, 정리된 서비스부터 STRICT로 올려 기동을 실패시킨다(SDK 키 PERMISSIVE→ENFORCE와 같은 단계적 전환).
+  - **선언형 정책:** `DaramPolicy<T>`(`ofInt`/`ofBoolean`/`ofDurationSeconds`/`ofEnum`/`ofStringList`/`ofJson` 등 + `range`·`elementPattern`)에 키·타입·코드 폴백·검증 규칙을 한 곳에서 선언하고 `DaramPolicyCatalog` 빈으로 등록한다. `SystemPolicyClient.get(policy)`는 스냅샷 `currentValue` → 스냅샷 `defaultValue` → 코드 폴백 순으로 해석하며, (키, 스냅샷 버전)별 캐시의 조회 경로는 락이 없다. 서로 다른 카탈로그가 같은 키를 다르게 선언하면 기동을 실패시킨다.
+  - **대조·노출:** `PolicyReconciler`가 ApplicationReady에 `[Daram 설정] boundary=... violations=... snapshotVersion=... declared=... fallback=... missing=...` 한 줄 요약을 남기고, 이후 스냅샷 갱신마다 새로 누락된 선언 키는 WARN, 복구된 키는 INFO로 알린다.
+  - **적용 사례:** sample-receiver는 [ReceiverPolicies.java](file:///Users/jes/workspace/daram-admin/sample-receiver-service/src/main/java/com/example/receiver/config/ReceiverPolicies.java)에 `rate_limit_tps`·`maintenance_mode`를 선언하고 컨트롤러는 `get(ReceiverPolicies.X)`만 쓴다. 기존 `getString/getInt/getBoolean/...(key, default)`는 `@Deprecated`(반환값 불변)이며 선언 없는 키마다 WARN을 한 번 남긴다.
+- **적용 기술 및 라이브러리 (Tech Stack):** Spring Boot `Environment`·`PropertySource`·`Origin`·`ConfigurationPropertySources`(relaxed binding으로 `DARAM_SDK_ENV_TYPE` 같은 표준 환경 변수 이름을 같은 속성으로 인식), `ApplicationReadyEvent`, Jackson, JUnit 5 + AssertJ + 로그 캡처.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - **값 비노출:** 검증기·리포터 로그는 속성 이름·출처만 출력해 `client-key` 같은 비밀값이 로그로 새지 않는다.
+  - **폴백 비실패 원칙:** `resolve`는 예외를 던지지 않는다. 타입 불일치·범위 위반 값은 코드 폴백으로 대체하고 스냅샷 버전당 WARN을 한 번만 남겨, 잘못 저장된 정책이 서비스 장애로 번지지 않는다. 다람 미연결·정책 미등록이어도 코드 폴백으로 동작한다.
+  - **로그 전용 노출(결정):** 서비스별 actuator 엔드포인트나 관리 콘솔 표시는 만들지 않았다. 새 인증·노출 표면을 늘리지 않고, 이미 수집 중인 로그로 운영자가 확인하게 했다. 관리 콘솔에 누락 정책을 보여 주는 안은 명시적 후속 과제로 남긴다.
+  - **WARN → STRICT 전환:** 기본 WARN은 기동을 막지 않아 도입 위험이 없고, STRICT는 위반 시에만 기동을 실패시켜 잘못된 환경 값이 운영에 배포되는 것을 막는다. 배포 환경이 아니면(로컬·테스트) 검증하지 않는다.
+  - **회귀 방지:** 속성 출처 판정, 모드별 동작, 값 비노출, 카탈로그 충돌, 폴백·캐시·누락/복구 로그를 스타터 테스트로 고정한다(스타터 85개).
+
+---
+
 ### 3.3. 분산 배치 거버넌스 & 동적 스케줄링 (Control Plane ↔ SDK Worker)
 
 #### 1) Control Plane / Execution Plane 분리 및 Strict DB-First 메타데이터 관리
@@ -343,13 +363,16 @@ flowchart TB
 | **Concurrency Control** | 인증 경로 조건부 UPDATE (엔티티 save 배제) | 인증이 로드한 키 엔티티를 저장하면 그 사이 완료된 폐기·교체를 덮어쓰는 lost update가 생긴다. `last_used_at` 갱신과 `RETIRING→REVOKED` 전이를 조건부 UPDATE로 바꿔 인증이 상태를 되돌리지 못하게 했다 |
 | **Audit Throttling** | 범위 불일치·인증 실패 감사를 클라이언트/출처 단위 분당 1건 + 1만 건 상한 | 인그레스 뒤라 IP로 서비스를 식별할 수 없고, 잘못된 설정의 서비스가 초당 수십 회 재시도하면 감사 테이블이 폭주한다. 클라이언트 단위로 제한해 증적은 남기되 폭주를 막는다 |
 | **CORS Policy** | 정확 일치 출처 화이트리스트(`daram.security.cors.allowed-origins`) + 자격증명 허용, k8s 기본 전부 거부 | 세션 쿠키 인증이라 자격증명 허용은 필요하지만, 와일드카드 패턴과 함께 쓰면 임의 출처를 반사한다. 운영 UI는 같은 출처로 서비스되므로 운영 기본값을 비워 두는 편이 가장 안전하고, 필요할 때만 환경 변수로 출처를 추가한다. CSRF 토큰 도입은 같은 출처 SPA 구조에서 별도 과제로 남긴다 |
+| **Config Boundary Exposure** | 로그 전용 노출(`PolicyReconciler` 요약·누락 WARN), actuator·콘솔 표시 배제 | 서비스마다 actuator 엔드포인트를 열면 인증·노출 범위를 서비스별로 따로 관리해야 하고 공격 표면이 늘어난다. 운영자는 이미 로그를 수집하므로 기동 요약 한 줄과 변경 시 WARN/INFO로 충분하다. 관리 콘솔 표시(누락 정책 목록)는 후속 과제로 분리했다 |
+| **Policy Declaration** | 코드 선언형 `DaramPolicy<T>` + 카탈로그 빈 (호출부 `(key, default)` 폐기) | 호출부마다 기본값을 적으면 같은 키의 기본값이 갈라지고 누락을 대조할 대상이 없다. 한 곳의 선언은 타입·범위 검증·코드 폴백·다람 대조의 기준이 되며, 충돌 선언은 기동 시 실패시킨다. 기존 API는 `@Deprecated`로 유지해 점진 이전을 허용한다 |
+| **Environment Variable Naming** | Spring relaxed binding 표준 이름(`DARAM_SDK_ENV_TYPE` 등) + `Origin` 기반 출처 판정 | 별도 커스텀 이름을 정하지 않고 Spring이 이미 같은 속성으로 바인딩하는 표준 환경 변수 이름을 그대로 쓰면 k8s 매니페스트가 단순하고, `Origin`으로 값이 yml 리터럴인지 외부 주입인지 값을 읽지 않고도 구분할 수 있다 |
 | **Container & Orchestration** | Maven Jib, Private GHCR, k3s, Traefik Gateway API, ArgoCD, HPA v2 | 로컬 Docker 데몬 없는 ARM64 OCI 이미지 빌드, `ingress-nginx` 은퇴에 따른 표준 Gateway API(`HTTPRoute`) 라우팅, GitOps Pull 자동 배포(ArgoCD) 및 CPU 기반 오토스케일링 구현 |
 
 ---
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **232개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 190개, `daram-sdk-spring-boot-starter` 35개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **282개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw -q install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 190개, `daram-sdk-spring-boot-starter` 85개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -383,6 +406,7 @@ flowchart TB
   15. `ApprovalRuleTest` / `ApprovalServiceRoleTest` (4-eyes 강화): 작성자·요청자 본인의 승인·반려 거부(대소문자 무시, SUPER_ADMIN 포함), `PENDING_APPROVAL` 외 상태 반려 거부, 재저장 시 `requestedBy` 초기화
   16. `SdkKeyServiceTest` / `SdkClientAuthFilterTest`(+`EnforceTest`·`UnavailableTest`) / `SdkScopeIsolationTest` / `SdkAuthAuditThrottleTest` / `SdkEndpointAuthCoverageTest` (SDK 키 인증): 키 형식·해시 저장·원문 1회 반환, 유예 교체(두 키 모두 유효 → 만료 후 구 키 401)와 멱등 폐기, 인증이 동시 폐기·교체를 덮어쓰지 않음(lost update), PERMISSIVE의 키 없음 통과·집계 / ENFORCE의 401, 잘못된 키는 두 모드 모두 401, DB 장애 시 503 fail-closed, 감사 throttle·상한, 모든 SDK 핸들러의 ENFORCE·키 없음 401 전수 검사, 타 프로젝트 키의 스냅샷·시크릿(404)·하트비트·실행 보고·락·텔레메트리 접근 403/404, 빈 projectKey/envType 우회 차단
   17. `SdkClientAdminControllerTest` (키 관리 API) 및 SDK 스타터 테스트: 비 SUPER_ADMIN 403, ARCHIVED 프로젝트 등록·교체 409, 중복 409, 프로젝트 영구 삭제 시 SDK 행 정리, 운영자 읽기 전용 조회, 4개 `RestClient` 모두 헤더 부착, 401/403 시 텔레메트리 배치 폐기·ERROR 로그, 키 미설정 WARN 1회, 폐기 이름 재등록, 키 없는 요청 7일 정리
+  18. `ConfigBoundaryVerifier*Test` / `DaramPolicyTest` / `DaramPolicyCatalogTest` / `SystemPolicyClientTest` / `PolicyReconcilerTest` (설정 경계): 배포 환경에서만 검증, 패키지 yml 리터럴·미설정 `${X:default}` 위반 판정과 환경 변수·시스템 속성·외부 파일 허용, WARN/STRICT/OFF 모드(STRICT 기동 실패), 로그에 값 비노출, 정책 타입·범위 위반 시 코드 폴백 + 버전당 WARN 1회, 카탈로그 충돌 선언 기동 실패, 스냅샷 currentValue→defaultValue→폴백 해석·버전별 캐시, 기동 요약 로그와 누락(WARN)·복구(INFO) 알림
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.

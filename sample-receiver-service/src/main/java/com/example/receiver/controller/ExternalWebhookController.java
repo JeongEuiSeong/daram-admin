@@ -13,6 +13,7 @@ import com.example.receiver.auth.AuthResult;
 import com.example.receiver.auth.ClientSecretItem;
 import com.example.receiver.auth.ClientSystemService;
 import com.example.receiver.auth.WebhookAuthManager;
+import com.example.receiver.config.ReceiverPolicies;
 import com.example.receiver.dto.WebhookPayload;
 import com.example.receiver.dto.WebhookResponse;
 import com.example.receiver.filter.TraceIdFilter;
@@ -52,9 +53,9 @@ public class ExternalWebhookController {
     public ResponseEntity<Map<String, Object>> getStatus() {
         Map<String, Object> status = new HashMap<>();
         status.put("service", "sample-receiver-service");
-        status.put("maintenance_mode", systemPolicyClient.getBoolean("maintenance_mode", false));
+        status.put("maintenance_mode", systemPolicyClient.get(ReceiverPolicies.MAINTENANCE_MODE));
         status.put("webhook_enabled", featureFlagClient.isEnabled("inbound_webhook_enabled"));
-        status.put("rate_limit_tps", systemPolicyClient.getInt("rate_limit_tps", 100));
+        status.put("rate_limit_tps", systemPolicyClient.get(ReceiverPolicies.RATE_LIMIT_TPS));
         status.put("snapshot_loaded", snapshotStore.get() != null);
         if (snapshotStore.get() != null) {
             status.put("snapshot_version", snapshotStore.get().getVersion());
@@ -128,7 +129,7 @@ public class ExternalWebhookController {
                     payload.getPartnerId(), payload.getEventType(), traceId);
 
             // 1. 점검 모드 정책(System Policy) 체크
-            if (systemPolicyClient.getBoolean("maintenance_mode", false)) {
+            if (systemPolicyClient.get(ReceiverPolicies.MAINTENANCE_MODE)) {
                 statusCode = HttpStatus.SERVICE_UNAVAILABLE.value();
                 errorMsg = "시스템 유지보수 점검 중입니다.";
                 isSuccess = false;

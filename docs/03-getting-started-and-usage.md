@@ -11,7 +11,7 @@
 ## 2. 빌드 및 전체 테스트 실행
 
 ```bash
-# 1. 플랫폼 핵심 4개 모듈 클린 빌드 + 단위/통합 테스트 (215개 테스트 전원 실행)
+# 1. 플랫폼 핵심 4개 모듈 클린 빌드 + 단위/통합 테스트 (282개 테스트 전원 실행)
 ./mvnw clean install
 
 # 2. 샘플 비즈니스/배치 서비스 패키징 (~/.m2 에 install된 SDK 사용)
@@ -199,6 +199,12 @@ env:
 - **로컬 개발:** 기본값 `http://localhost:3000`(Vite 개발 서버)만 허용합니다. 다른 포트로 UI를 띄우면 `application.yml`에 출처를 추가하세요.
 - **k8s(lab):** 기본값이 비어 있어 교차 출처 요청을 모두 거부합니다. 운영 UI는 API와 같은 출처라 설정이 필요 없습니다. 다른 출처의 화면에서 호출해야 할 때만 `DARAM_CORS_ALLOWED_ORIGINS`에 쉼표로 구분해 넣습니다(예: `https://admin.example.com,https://ops.example.com`).
 - **증상:** 브라우저 콘솔의 CORS 오류와 함께 403(`Invalid CORS request`)이 나오면 화면의 출처가 목록에 없는 것입니다.
+
+---
+
+### 5.7. 설정 경계와 정책 선언
+
+환경별 값(`daram.sdk.env-type`, `management-url`, `client-key`)은 환경 변수 등 외부에서 주입하고, 운영 중 바뀌는 정책은 `DaramPolicy`로 선언해 `SystemPolicyClient.get(policy)`로 읽습니다. 값을 어디에 둘지의 기준, 모드(OFF/WARN/STRICT), 기동 요약 로그 읽는 법은 [05. 설정 경계 기준](file:///Users/jes/workspace/daram-admin/docs/05-configuration-boundary.md)에 있습니다. 예시는 sample-receiver의 [ReceiverPolicies.java](file:///Users/jes/workspace/daram-admin/sample-receiver-service/src/main/java/com/example/receiver/config/ReceiverPolicies.java)입니다.
 
 ---
 
