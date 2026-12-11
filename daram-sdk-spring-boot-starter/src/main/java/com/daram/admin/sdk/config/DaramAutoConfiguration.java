@@ -31,7 +31,12 @@ import com.daram.admin.sdk.telemetry.KafkaTelemetryPublisher;
 import com.daram.admin.sdk.telemetry.TelemetryClient;
 import com.daram.admin.sdk.telemetry.TelemetryPublisher;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.daram.admin.sdk.config.boundary.ConfigBoundaryVerifier;
+import java.util.Map;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -52,6 +57,29 @@ public class DaramAutoConfiguration {
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();
         return mapper;
+    }
+
+    /**
+     * 설정 경계 검사. 빈 초기화 시 {@code enforce()} 1회 — STRICT 위반이면 기동 실패.
+     * 전역 lazy-initialization 에서도 기동 시 실행되도록 {@code @Lazy(false)}.
+     */
+    @Bean
+    @Lazy(false)
+    @ConditionalOnMissingBean
+    public ConfigBoundaryVerifier daramConfigBoundaryVerifier(ConfigurableEnvironment environment,
+                                                              DaramSdkProperties properties) {
+        return new EnforcingConfigBoundaryVerifier(environment, properties, System.getenv());
+    }
+
+    static class EnforcingConfigBoundaryVerifier extends ConfigBoundaryVerifier implements InitializingBean {
+        EnforcingConfigBoundaryVerifier(ConfigurableEnvironment env, DaramSdkProperties props, Map<String, String> systemEnv) {
+            super(env, props, systemEnv);
+        }
+
+        @Override
+        public void afterPropertiesSet() {
+            enforce();
+        }
     }
 
     @Bean

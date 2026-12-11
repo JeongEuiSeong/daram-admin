@@ -1,6 +1,7 @@
 package com.daram.admin.sdk.config;
 
 import com.daram.admin.common.enums.EnvironmentType;
+import com.daram.admin.sdk.config.boundary.ConfigBoundaryMode;
 import lombok.Data;
 import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -23,6 +24,16 @@ public class DaramSdkProperties {
     @ToString.Exclude
     private String clientKey;
     private BatchProperties batch = new BatchProperties();
+    /** 설정 경계 검사 (env {@code DARAM_SDK_CONFIG_BOUNDARY_MODE}, {@code DARAM_SDK_CONFIG_BOUNDARY_DEPLOYED}) */
+    private ConfigBoundary configBoundary = new ConfigBoundary();
+
+    @Data
+    public static class ConfigBoundary {
+        /** OFF | WARN | STRICT */
+        private ConfigBoundaryMode mode = ConfigBoundaryMode.WARN;
+        /** 배포 환경 여부 강제 지정. null 이면 KUBERNETES_SERVICE_HOST 환경 변수 존재로 판별. */
+        private Boolean deployed = null;
+    }
 
     @Data
     public static class BatchProperties {
