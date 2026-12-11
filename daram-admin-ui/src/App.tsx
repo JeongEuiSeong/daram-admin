@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { AuthSessionUser, EnvironmentType, Project } from './types';
 import { fetchProjects, fetchSession, fetchSessionResult, logout, logPageAccess } from './api/client';
-import { NavTab, Sidebar } from './components/Sidebar';
+import { Sidebar } from './components/Sidebar';
+import { NAV_ITEMS, NavTab, SIDEBAR_COLLAPSED_KEY, initialSidebarCollapsed } from './navigation';
 import { Header } from './components/Header';
 import { LoginPage } from './pages/LoginPage';
 import { SessionTimeoutModal } from './components/SessionTimeoutModal';
@@ -21,21 +22,7 @@ import { ProjectManagementPage } from './pages/ProjectManagementPage';
 import { useProjectRole } from './hooks/useProjectRole';
 import { ShieldAlert, FolderX } from 'lucide-react';
 
-const MENU_CODE_MAP: Record<NavTab, string> = {
-  'dashboard': 'DASHBOARD',
-  'api-config': 'SYSTEM_API',
-  'draft-publish': 'DRAFT_PUBLISH',
-  'snapshots': 'SNAPSHOTS',
-  'feature-flags': 'FEATURE_FLAGS',
-  'system-policies': 'SYSTEM_POLICIES',
-  'secrets': 'SECRETS',
-  'batches': 'BATCH_GOVERNANCE',
-  'monitoring': 'MONITORING',
-  'test-console': 'TEST_CONSOLE',
-  'audit-logs': 'AUDIT_LOGS',
-  'user-management': 'USER_MANAGEMENT',
-  'project-management': 'PROJECT_MANAGEMENT',
-};
+const MENU_CODE_MAP = Object.fromEntries(NAV_ITEMS.map((item) => [item.id, item.menuCode])) as Record<NavTab, string>;
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<AuthSessionUser | null>(null);
@@ -47,6 +34,27 @@ export const App: React.FC = () => {
   const [selectedProject, setSelectedProject] = useState<string>('');
   const [selectedEnv, setSelectedEnv] = useState<EnvironmentType>('DEV');
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+    } catch {
+      stored = null;
+    }
+    return initialSidebarCollapsed(stored, window.innerWidth);
+  });
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+      } catch {
+        // 저장 실패는 무시 (이번 접속에서만 적용)
+      }
+      return next;
+    });
+  };
 
   // 세션 복원 및 확인
   useEffect(() => {
@@ -287,6 +295,8 @@ export const App: React.FC = () => {
         onSelectTab={handleSelectTab}
         currentUser={currentUser}
         onLogout={handleLogout}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={toggleSidebarCollapsed}
       />
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
