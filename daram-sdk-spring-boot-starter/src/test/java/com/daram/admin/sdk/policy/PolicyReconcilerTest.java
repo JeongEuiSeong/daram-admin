@@ -136,4 +136,66 @@ class PolicyReconcilerTest {
                         "daram.sdk.management-url=http://x:8080")
                 .run(ctx -> assertThat(ctx).hasNotFailed().hasSingleBean(PolicyReconciler.class));
     }
+
+    @Test
+    void snapshotUpdateBeforeStartupSummaryOnlyUpdatesBaselineSilently(CapturedOutput out) {
+        // 기동 요약 전(첫 동기화)의 스냅샷 반영은 기준선만 조용히 갱신한다
+        load(1, pol("A", "1"), pol("B", "2"));
+        assertThat(out.getAll()).doesNotContain("[Daram 정책]");
+        reconciler.logStartupSummary();
+        assertThat(out.getAll()).contains("snapshotVersion=1").contains("missing=[]")
+                .doesNotContain("[Daram 정책]");
+    }
+
+    @Test
+    void autoConfiguredSummaryRunsAfterFirstSnapshotSync(@TempDir Path dir, CapturedOutput out) throws Exception {
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        byte[] snapshotJson = mapper.writeValueAsBytes(ConfigurationSnapshot.builder().projectId("p")
+                .environment(EnvironmentType.DEV).version(42L)
+                .systemPolicies(new ArrayList<>(List.of(pol("A", "1"), pol("B", "2")))).build());
+        com.daram.admin.sdk.config.DaramRestClientFactory stubFactory = new com.daram.admin.sdk.config.DaramRestClientFactory() {
+            @Override
+            public org.springframework.web.client.RestClient create(DaramSdkProperties properties) {
+                return org.springframework.web.client.RestClient.builder().baseUrl("http://daram.test")
+                        .requestFactory((uri, method) -> {
+                            org.springframework.mock.http.client.MockClientHttpRequest req =
+                                    new org.springframework.mock.http.client.MockClientHttpRequest(method, uri);
+                            byte[] body = uri.getPath().endsWith("/sync/snapshot") ? snapshotJson : new byte[0];
+                            org.springframework.mock.http.client.MockClientHttpResponse res =
+                                    new org.springframework.mock.http.client.MockClientHttpResponse(body,
+                                            org.springframework.http.HttpStatus.OK);
+                            res.getHeaders().setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
+                            req.setResponse(res);
+                            return req;
+                        }).build();
+            }
+        };
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                        com.daram.admin.sdk.config.DaramAutoConfiguration.class))
+                .withBean(com.daram.admin.sdk.config.DaramRestClientFactory.class, () -> stubFactory)
+                .withBean(DaramPolicyCatalog.class, () -> DaramPolicyCatalog.of(
+                        DaramPolicy.ofString("A", "x"), DaramPolicy.ofString("B", "y")))
+                .withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addLast(
+                        new org.springframework.core.env.MapPropertySource("t",
+                                java.util.Map.of("daram.sdk.env-type", "DEV"))))
+                .withPropertyValues("daram.sdk.local-cache-dir=" + dir, "daram.sdk.batch.enabled=false",
+                        "daram.sdk.project-key=p", "daram.sdk.management-url=http://daram.test")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    int before = out.getAll().length();
+                    ctx.publishEvent(new org.springframework.boot.context.event.ApplicationReadyEvent(
+                            new org.springframework.boot.SpringApplication(), new String[0], ctx,
+                            java.time.Duration.ZERO));
+                    String logged = out.getAll().substring(before);
+                    assertThat(logged).contains("Local snapshot updated to version 42")
+                            .contains("snapshotVersion=42")
+                            .contains("missing=[]")
+                            .doesNotContain("스냅샷에 없는 선언 정책")
+                            .doesNotContain("선언 정책 복구")
+                            .doesNotContain("사라진 선언 정책");
+                    assertThat(logged.indexOf("Local snapshot updated to version 42"))
+                            .isLessThan(logged.indexOf("[Daram 설정]"));
+                });
+    }
 }

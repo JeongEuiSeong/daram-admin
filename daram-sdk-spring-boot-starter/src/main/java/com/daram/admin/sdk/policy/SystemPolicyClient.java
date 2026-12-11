@@ -212,7 +212,7 @@ public class SystemPolicyClient {
         try {
             return objectMapper.readValue(json, targetClass);
         } catch (Exception e) {
-            log.warn("Failed to parse JSON policy {}: {}", policyKey, e.getMessage());
+            log.warn("Failed to parse JSON policy {}: {}", policyKey, e.getClass().getSimpleName());
             return defaultValue;
         }
     }

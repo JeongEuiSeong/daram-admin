@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -44,7 +45,11 @@ public class ConfigurationSyncClient {
         return instanceId;
     }
 
+    /** 첫 스냅샷 동기화 리스너 순서. PolicyReconciler 기동 요약(최저 우선순위)보다 먼저 실행된다. */
+    public static final int STARTUP_SYNC_ORDER = 0;
+
     @EventListener(ApplicationReadyEvent.class)
+    @Order(STARTUP_SYNC_ORDER)
     public void onStartup() {
         log.info("Daram SDK initialized. Instance ID: {}", instanceId);
         syncSnapshot();

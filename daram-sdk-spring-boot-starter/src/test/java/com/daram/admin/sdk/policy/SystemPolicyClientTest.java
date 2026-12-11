@@ -167,4 +167,14 @@ class SystemPolicyClientTest {
         assertThat(r.missingInSnapshot()).containsExactly("B");
         assertThat(r.usingFallback()).containsExactly("B", "C");
     }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    void deprecatedGetJsonParseFailureLogsExceptionTypeOnly(CapturedOutput out) {
+        load(1, pol("J", "{\"a\": \"secretfragmentxyz\"}", null));
+        SystemPolicyClient c = new SystemPolicyClient(store, mapper);
+        assertThat(c.getJson("J", Cfg.class, new Cfg(9))).isEqualTo(new Cfg(9));
+        assertThat(out.getAll()).contains("Failed to parse JSON policy J")
+                .doesNotContain("secretfragmentxyz");
+    }
 }
