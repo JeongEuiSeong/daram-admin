@@ -27,9 +27,9 @@ const IGNORED_TOP_LEVEL_KEYS = new Set([
 const IDENTITY_KEYS = ['systemId', 'groupId', 'apiId', 'flagKey', 'policyKey', 'jobKey', 'refId', 'id', 'key'];
 
 export const SECTION_LABELS: Record<string, string> = {
-  externalSystems: '외부 시스템 & API',
-  featureFlags: 'Feature Flags',
-  systemPolicies: 'System Policies',
+  externalSystems: '외부 연동',
+  featureFlags: '기능 스위치',
+  systemPolicies: '운영 설정값',
 };
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
