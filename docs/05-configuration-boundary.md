@@ -89,7 +89,7 @@ env:
 
 1. overlay에 표준 환경 변수(`DARAM_SDK_ENV_TYPE`, `DARAM_SDK_MANAGEMENT_URL`)를 추가합니다(구 이미지에도 무해).
 2. 새 SDK와 정리된 yml(하드코딩 제거)로 이미지를 재빌드·배포합니다.
-3. 기동 요약 로그에서 `violations=0`을 확인합니다(5절).
+3. 기동 요약 로그에서 `violations=0`을 확인합니다(6절).
 4. overlay의 `DARAM_SDK_CONFIG_BOUNDARY_MODE`를 `STRICT`로 바꾸고 재배포합니다.
 
 STRICT 실패 시 롤백은 값을 `WARN`으로 되돌리는 것으로 충분합니다.
