@@ -28,6 +28,9 @@ import {
   UserCog,
   Search,
 } from 'lucide-react';
+import { Button } from '../components/Button';
+import { navLabel } from '../navigation';
+import { ROLE_LABELS } from '../components/Sidebar';
 
 interface UserManagementProps {
   currentUser: AuthSessionUser;
@@ -82,7 +85,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
     try {
       setUsers(await fetchUsers());
     } catch (e: any) {
-      setActionMsg({ type: 'error', text: '데이터 조회 실패: ' + e.message });
+      setActionMsg({ type: 'error', text: '사용자 목록을 불러오지 못했습니다: ' + e.message });
     } finally {
       setLoading(false);
     }
@@ -94,12 +97,12 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
 
   const handleUnlock = async (userId: number, targetUsername: string, isDormant: boolean) => {
     if (!canWrite) return;
-    const actionLabel = isDormant ? '휴면 복구' : '계정 잠금 해제';
-    if (!window.confirm(`정말로 사용자 '${targetUsername}'의 ${actionLabel}를 진행하시겠습니까?`)) return;
+    const actionLabel = isDormant ? '휴면 해제' : '계정 잠금 해제';
+    if (!window.confirm(`정말로 사용자 '${targetUsername}'의 ${actionLabel}을(를) 진행하시겠습니까?`)) return;
     setActionMsg(null);
     try {
       await unlockUser(userId);
-      setActionMsg({ type: 'success', text: `'${targetUsername}' 계정이 정상 활성화(ACTIVE)되었습니다.` });
+      setActionMsg({ type: 'success', text: `'${targetUsername}' 계정을 다시 사용할 수 있게 되었습니다.` });
       loadData();
     } catch (e: any) {
       setActionMsg({ type: 'error', text: e.message });
@@ -114,7 +117,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
       .filter(([, r]) => r !== '')
       .map(([projectKey, role]) => ({ projectKey, role: role as ProjectRole }));
     if (!newSuperAdmin && memberships.length === 0) {
-      setActionMsg({ type: 'error', text: '프로젝트 역할을 1개 이상 선택하세요.' });
+      setActionMsg({ type: 'error', text: '프로젝트별 역할을 1개 이상 선택하세요.' });
       return;
     }
     try {
@@ -131,7 +134,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
       setNewEmail('');
       setNewSuperAdmin(false);
       setNewMemberships({});
-      setActionMsg({ type: 'success', text: `신규 사용자 '${newUsername}'이 등록되었습니다.` });
+      setActionMsg({ type: 'success', text: `새 사용자 '${newUsername}'이 등록되었습니다.` });
       loadData();
     } catch (e: any) {
       setActionMsg({ type: 'error', text: e.message });
@@ -216,7 +219,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
       alert('현재 로그인 중인 본인 계정은 삭제할 수 없습니다.');
       return;
     }
-    if (!window.confirm(`정말로 사용자 '${targetUsername}'을(를) 영구 삭제하시겠습니까? 관련 세션은 즉시 무효화됩니다.`)) {
+    if (!window.confirm(`정말로 사용자 '${targetUsername}'을(를) 삭제하시겠습니까? 삭제하면 되돌릴 수 없고, 로그인 중인 세션도 바로 끊깁니다.`)) {
       return;
     }
     setActionMsg(null);
@@ -246,11 +249,11 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
       setShowResetModal(false);
       setActionMsg({
         type: 'success',
-        text: `사용자 '${resetTargetUser.username}'의 비밀번호가 성공적으로 재설정되었습니다.`,
+        text: `사용자 '${resetTargetUser.username}'의 비밀번호가 변경되었습니다.`,
       });
       loadData();
     } catch (e: any) {
-      setActionMsg({ type: 'error', text: '비밀번호 재설정 실패: ' + e.message });
+      setActionMsg({ type: 'error', text: '비밀번호를 바꾸지 못했습니다: ' + e.message });
     }
   };
 
@@ -260,10 +263,10 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Users size={20} className="text-indigo-600" />
-            사용자 및 프로젝트 역할 관리 (User & RBAC)
+            {navLabel('user-management')}
           </h2>
           <p className="text-sm text-slate-500">
-            프로젝트별 역할(운영자/조회자) 위임, 신규 사용자 생성, 기존 사용자 프로젝트 추가{isSuper ? ', 잠금 해제·휴면 복구·비밀번호 재설정' : ''}
+            프로젝트별 역할(운영자/조회자)을 지정하고, 새 사용자를 만들거나 기존 사용자를 프로젝트에 추가합니다{isSuper ? '. 잠금 해제, 휴면 복구, 비밀번호 변경도 여기서 합니다' : ''}.
           </p>
         </div>
 
@@ -271,25 +274,20 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
           {!canWrite ? (
             <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
               <ShieldAlert size={14} className="text-amber-600" />
-              읽기 전용 모드 (조회 권한만 있습니다)
+              조회만 가능 (변경 권한 없음)
             </span>
           ) : (
             <>
-              <button
+              <Button
                 onClick={openExistingModal}
                 disabled={manageableProjects.length === 0}
-                className="px-4 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                icon={<Search size={15} />}
               >
-                <Search size={15} />
                 기존 사용자 추가
-              </button>
-              <button
-                onClick={() => setShowAddModal(true)}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition-all"
-              >
-                <UserPlus size={15} />
-                새 관리자 계정 등록
-              </button>
+              </Button>
+              <Button variant="primary" onClick={() => setShowAddModal(true)} icon={<UserPlus size={15} />}>
+                새 사용자 등록
+              </Button>
             </>
           )}
         </div>
@@ -307,9 +305,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
             {actionMsg.type === 'success' ? <Check size={16} /> : <AlertTriangle size={16} />}
             <span>{actionMsg.text}</span>
           </div>
-          <button onClick={() => setActionMsg(null)} className="text-slate-400 hover:text-slate-600">
-            <X size={14} />
-          </button>
+          <Button size="sm" onClick={() => setActionMsg(null)} icon={<X size={14} />} title="닫기" aria-label="닫기" />
         </div>
       )}
 
@@ -318,10 +314,10 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
         <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
           <div className="flex items-center gap-2 font-bold text-xs text-slate-700">
             <Shield size={16} className="text-indigo-600" />
-            등록된 관리자 계정 목록 ({users.length}명)
+            등록된 사용자 ({users.length}명)
           </div>
           <span className="text-[11px] text-slate-500 font-medium">
-            비밀번호 5회 실패 시 자동 잠금 / 90일 미접속 시 자동 휴면
+            비밀번호를 5번 틀리면 잠기고, 90일 동안 접속하지 않으면 휴면 상태가 됩니다
           </span>
         </div>
 
@@ -331,7 +327,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
               <th className="px-6 py-3.5">사용자 ID</th>
               <th className="px-6 py-3.5">이메일</th>
               <th className="px-6 py-3.5">프로젝트 역할</th>
-              <th className="px-6 py-3.5">상태 (Status)</th>
+              <th className="px-6 py-3.5">상태</th>
               <th className="px-6 py-3.5">로그인 실패</th>
               <th className="px-6 py-3.5">마지막 로그인</th>
               {canWrite && <th className="px-6 py-3.5 text-right">작업</th>}
@@ -343,8 +339,8 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                 <td className="px-6 py-4 font-mono font-bold text-slate-900 flex items-center gap-2">
                   <span>{u.username}</span>
                   {u.username === currentUsername && (
-                    <span className="bg-indigo-100 text-indigo-700 text-[10px] px-1.5 py-0.5 rounded font-semibold">
-                      YOU
+                    <span className="bg-indigo-100 text-indigo-700 text-[11px] px-1.5 py-0.5 rounded font-semibold">
+                      나
                     </span>
                   )}
                 </td>
@@ -352,16 +348,16 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                 <td className="px-6 py-4">
                   {u.role === 'SUPER_ADMIN' ? (
                     <span className="font-mono font-bold text-[11px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded">
-                      SUPER_ADMIN
+                      {ROLE_LABELS.SUPER_ADMIN}
                     </span>
                   ) : Object.keys(u.projectRoles ?? {}).length === 0 ? (
-                    <span className="text-slate-400">-</span>
+                    <span className="text-slate-500">-</span>
                   ) : (
                     <div className="flex flex-wrap gap-1">
                       {Object.entries(u.projectRoles).map(([key, role]) => (
                         <span
                           key={key}
-                          className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded border ${
+                          className={`font-mono text-[11px] font-bold px-2 py-0.5 rounded border ${
                             role === 'OPERATOR'
                               ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                               : 'bg-slate-100 text-slate-600 border-slate-200'
@@ -384,12 +380,12 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                     }`}
                   >
                     {u.status === 'LOCKED' && <Lock size={11} />}
-                    {u.status}
+                    {u.status === 'ACTIVE' ? '사용 중' : u.status === 'LOCKED' ? '잠김' : u.status === 'DORMANT' ? '휴면' : u.status}
                   </span>
                 </td>
                 <td className="px-6 py-4 font-mono font-bold">
                   {u.failedLoginAttempts == null ? (
-                    <span className="text-slate-400">-</span>
+                    <span className="text-slate-500">-</span>
                   ) : (
                     <span className={u.failedLoginAttempts >= 5 ? 'text-rose-600' : 'text-slate-600'}>
                       {u.failedLoginAttempts} / 5회
@@ -403,52 +399,50 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
                       {u.role !== 'SUPER_ADMIN' && u.username !== currentUsername && (
-                        <button
-                          onClick={() => openRoleEditor(u)}
-                          className="px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-lg font-bold text-xs flex items-center gap-1"
-                          title="프로젝트 역할 편집"
-                        >
-                          <UserCog size={12} />
+                        <Button size="sm" onClick={() => openRoleEditor(u)} icon={<UserCog size={12} />} title="프로젝트별 역할 편집">
                           역할 편집
-                        </button>
+                        </Button>
                       )}
                       {isSuper && u.status === 'LOCKED' && (
-                        <button
+                        <Button
+                          size="sm"
+                          variant="primary"
                           onClick={() => handleUnlock(u.id, u.username, false)}
-                          className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 shadow-sm"
+                          icon={<Unlock size={12} />}
                           title="계정 잠금 해제"
                         >
-                          <Unlock size={12} />
-                          잠금해제
-                        </button>
+                          잠금 해제
+                        </Button>
                       )}
                       {isSuper && u.status === 'DORMANT' && (
-                        <button
+                        <Button
+                          size="sm"
+                          variant="primary"
                           onClick={() => handleUnlock(u.id, u.username, true)}
-                          className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 shadow-sm"
-                          title="휴면 복구"
+                          icon={<RefreshCw size={12} />}
+                          title="휴면 상태 해제"
                         >
-                          <RefreshCw size={12} />
-                          휴면복구
-                        </button>
+                          휴면 해제
+                        </Button>
                       )}
                       {isSuper && (
-                      <button
+                      <Button
+                        size="sm"
                         onClick={() => handleOpenResetPassword(u)}
-                        className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg transition-colors"
-                        title="비밀번호 초기화"
-                      >
-                        <KeyRound size={14} />
-                      </button>
+                        icon={<KeyRound size={14} />}
+                        title="비밀번호 변경"
+                        aria-label="비밀번호 변경"
+                      />
                       )}
                       {isSuper && u.username !== currentUsername && (
-                        <button
+                        <Button
+                          size="sm"
+                          variant="danger"
                           onClick={() => handleDeleteUser(u.id, u.username)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                          icon={<Trash2 size={14} />}
                           title="사용자 삭제"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                          aria-label="사용자 삭제"
+                        />
                       )}
                     </div>
                   </td>
@@ -465,15 +459,15 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
             <h3 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
               <UserPlus size={18} className="text-indigo-600" />
-              신규 관리자 계정 등록
+              새 사용자 등록
             </h3>
             <p className="text-xs text-slate-500 mb-4">
-              금융권 비밀번호 복잡도(8자 이상, 대소문자/숫자/특수문자 3종 이상 조합)가 엄격히 적용됩니다.
+              비밀번호는 8자 이상이어야 하고, 영문 대·소문자, 숫자, 특수문자 중 3종류 이상을 섞어야 합니다.
             </p>
 
             <form onSubmit={handleCreateUser} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">아이디 (ID) *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">아이디 *</label>
                 <input
                   type="text"
                   value={newUsername}
@@ -486,7 +480,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  초기 비밀번호 (금융권 복잡도 규칙) *
+                  처음 쓸 비밀번호 *
                 </label>
                 <input
                   type="password"
@@ -496,8 +490,8 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   required
                 />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  • 8자 이상, 영문 대소문자, 숫자, 특수문자 중 3종류 이상 조합 필수 (아이디 포함 불가)
+                <p className="text-[11px] text-slate-500 mt-1">
+                  • 8자 이상, 영문 대·소문자, 숫자, 특수문자 중 3종류 이상을 섞어야 합니다. 아이디는 넣을 수 없습니다.
                 </p>
               </div>
 
@@ -520,13 +514,13 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                     checked={newSuperAdmin}
                     onChange={(e) => setNewSuperAdmin(e.target.checked)}
                   />
-                  최고관리자 계정으로 생성 (프로젝트 역할 없이 전체 권한)
+                  최고관리자로 만들기 (프로젝트별 역할 없이 모든 권한)
                 </label>
               )}
 
               {!newSuperAdmin && (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">프로젝트별 역할 * (1개 이상)</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">프로젝트별 역할 * (1개 이상 선택)</label>
                   <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-40 overflow-y-auto">
                     {manageableProjects.map((p) => (
                       <div key={p.projectKey} className="flex items-center justify-between px-3 py-2 text-xs">
@@ -539,35 +533,26 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                           className="border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 font-medium"
                         >
                           <option value="">없음</option>
-                          {isSuper && <option value="OPERATOR">운영자 (OPERATOR)</option>}
-                          <option value="VIEWER">조회자 (VIEWER)</option>
+                          {isSuper && <option value="OPERATOR">운영자</option>}
+                          <option value="VIEWER">조회자</option>
                         </select>
                       </div>
                     ))}
                     {manageableProjects.length === 0 && (
-                      <div className="px-3 py-3 text-xs text-slate-400">위임 가능한 프로젝트가 없습니다.</div>
+                      <div className="px-3 py-3 text-xs text-slate-500">역할을 지정할 수 있는 프로젝트가 없습니다.</div>
                     )}
                   </div>
                   {!isSuper && (
-                    <p className="text-[10px] text-slate-400 mt-1">운영자 권한은 최고관리자만 부여할 수 있습니다.</p>
+                    <p className="text-[11px] text-slate-500 mt-1">운영자 권한은 최고관리자만 부여할 수 있습니다.</p>
                   )}
                 </div>
               )}
 
               <div className="flex gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  className="w-2/3 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-600/30"
-                >
-                  사용자 등록 완료
-                </button>
+                <Button className="w-1/3 justify-center" onClick={() => setShowAddModal(false)}>취소</Button>
+                <Button type="submit" variant="primary" className="w-2/3 justify-center">
+                  사용자 등록
+                </Button>
               </div>
             </form>
           </div>
@@ -583,7 +568,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
               프로젝트 역할 편집
             </h3>
             <p className="text-xs text-slate-500 mb-4">
-              <b>'{roleTarget.username}'</b>의 프로젝트별 역할을 지정합니다. '없음'을 선택하면 접근 권한이 회수됩니다.
+              <b>'{roleTarget.username}'</b>의 프로젝트별 역할을 지정합니다. '없음'을 선택하면 해당 프로젝트 접근 권한이 사라집니다.
             </p>
             <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-64 overflow-y-auto">
               {manageableProjects.map((p) => {
@@ -594,8 +579,8 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-slate-700">{p.projectKey}</span>
                       {locked ? (
-                        <span className="font-mono text-[10px] font-bold px-2 py-1 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
-                          운영자 (OPERATOR) · 변경 불가
+                        <span className="font-mono text-[11px] font-bold px-2 py-1 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
+                          운영자 · 변경 불가
                         </span>
                       ) : (
                         <select
@@ -603,33 +588,24 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                           onChange={(e) => setRoleDraft((prev) => ({ ...prev, [p.projectKey]: e.target.value as RoleChoice }))}
                           className="border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 font-medium"
                         >
-                          <option value="">없음 (회수)</option>
-                          {isSuper && <option value="OPERATOR">운영자 (OPERATOR)</option>}
-                          <option value="VIEWER">조회자 (VIEWER)</option>
+                          <option value="">없음 (권한 회수)</option>
+                          {isSuper && <option value="OPERATOR">운영자</option>}
+                          <option value="VIEWER">조회자</option>
                         </select>
                       )}
                     </div>
                     {locked && (
-                      <p className="text-[10px] text-slate-400 mt-1">운영자 권한은 최고관리자만 변경할 수 있습니다.</p>
+                      <p className="text-[11px] text-slate-500 mt-1">운영자 권한은 최고관리자만 변경할 수 있습니다.</p>
                     )}
                   </div>
                 );
               })}
             </div>
             <div className="flex gap-2 pt-4 mt-4 border-t border-slate-100">
-              <button
-                onClick={() => setRoleTarget(null)}
-                className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
-              >
-                취소
-              </button>
-              <button
-                onClick={handleSaveRoles}
-                disabled={roleSaving}
-                className="w-2/3 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
-              >
+              <Button className="w-1/3 justify-center" onClick={() => setRoleTarget(null)}>취소</Button>
+              <Button variant="primary" className="w-2/3 justify-center" onClick={handleSaveRoles} disabled={roleSaving}>
                 {roleSaving ? '저장 중...' : '변경 사항 저장'}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -644,7 +620,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
               기존 사용자 프로젝트 추가
             </h3>
             <p className="text-xs text-slate-500 mb-4">
-              추가할 사용자의 아이디를 정확히 입력하세요. (목록 검색은 제공하지 않습니다)
+              추가할 사용자의 아이디를 정확히 입력하세요. 목록에서 찾는 기능은 없습니다.
             </p>
             <div className="space-y-4">
               <div>
@@ -674,14 +650,9 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                     }}
                     className="flex-1 px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
-                  <button
-                    type="button"
-                    onClick={handleLookup}
-                    disabled={!exUsername.trim()}
-                    className="px-3 py-2 bg-slate-800 hover:bg-slate-900 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
-                  >
+                  <Button onClick={handleLookup} disabled={!exUsername.trim()}>
                     확인
-                  </button>
+                  </Button>
                 </div>
                 {exFound && (
                   <p className="text-[11px] text-emerald-700 mt-1 flex items-center gap-1">
@@ -697,29 +668,18 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                   onChange={(e) => setExRole(e.target.value as ProjectRole)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 font-bold"
                 >
-                  {isSuper && <option value="OPERATOR">운영자 (OPERATOR)</option>}
-                  <option value="VIEWER">조회자 (VIEWER)</option>
+                  {isSuper && <option value="OPERATOR">운영자</option>}
+                  <option value="VIEWER">조회자</option>
                 </select>
                 {!isSuper && (
-                  <p className="text-[10px] text-slate-400 mt-1">운영자 권한은 최고관리자만 부여할 수 있습니다.</p>
+                  <p className="text-[11px] text-slate-500 mt-1">운영자 권한은 최고관리자만 부여할 수 있습니다.</p>
                 )}
               </div>
               <div className="flex gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowExistingModal(false)}
-                  className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
-                >
-                  취소
-                </button>
-                <button
-                  type="button"
-                  onClick={handleAddExisting}
-                  disabled={!exFound}
-                  className="w-2/3 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
-                >
+                <Button className="w-1/3 justify-center" onClick={() => setShowExistingModal(false)}>취소</Button>
+                <Button variant="primary" className="w-2/3 justify-center" onClick={handleAddExisting} disabled={!exFound}>
                   프로젝트에 추가
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -732,16 +692,16 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
             <h3 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
               <KeyRound size={18} className="text-indigo-600" />
-              비밀번호 강제 재설정
+              비밀번호 변경
             </h3>
             <p className="text-xs text-slate-500 mb-4">
-              관리자 권한으로 <b>'{resetTargetUser.username}'</b> 계정의 비밀번호를 재설정합니다.
+              <b>'{resetTargetUser.username}'</b> 계정의 비밀번호를 관리자가 직접 바꿉니다.
             </p>
 
             <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  새 비밀번호 (금융권 복잡도 규칙) *
+                  새 비밀번호 *
                 </label>
                 <input
                   type="password"
@@ -751,25 +711,16 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                   placeholder="예: NewPass2026!#"
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  • 8자 이상, 대소문자/숫자/특수문자 중 3종류 이상 조합 필수 (기존 활성 세션은 즉시 만료됩니다)
+                <p className="text-[11px] text-slate-500 mt-1">
+                  • 8자 이상, 영문 대·소문자, 숫자, 특수문자 중 3종류 이상을 섞어야 합니다. 로그인 중인 세션은 바로 끊깁니다.
                 </p>
               </div>
 
               <div className="flex gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowResetModal(false)}
-                  className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
-                >
-                  취소
-                </button>
-                <button
-                  type="submit"
-                  className="w-2/3 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-600/30"
-                >
-                  비밀번호 재설정 완료
-                </button>
+                <Button className="w-1/3 justify-center" onClick={() => setShowResetModal(false)}>취소</Button>
+                <Button type="submit" variant="primary" className="w-2/3 justify-center">
+                  비밀번호 변경
+                </Button>
               </div>
             </form>
           </div>

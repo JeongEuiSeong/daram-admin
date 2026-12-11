@@ -3,6 +3,7 @@ import { AlertTriangle, Plus, RefreshCw, ShieldOff, X } from 'lucide-react';
 import { EnvironmentType, SdkClient, SdkClientList } from '../types';
 import { ApiError, createSdkClient, fetchSdkClients, revokeSdkClient, rotateSdkClientKey } from '../api/client';
 import { IssuedKeyModal } from './IssuedKeyModal';
+import { Button } from './Button';
 
 interface Props {
   projectKey: string;
@@ -63,7 +64,7 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
     load();
   }, [load]);
 
-  const nameError = clientName && !isValidClientName(clientName) ? '소문자/숫자/하이픈, 3~48자여야 합니다.' : null;
+  const nameError = clientName && !isValidClientName(clientName) ? '소문자, 숫자, 하이픈만 쓸 수 있고 3~48자여야 합니다.' : null;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,7 +114,7 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
     setMsg(null);
     try {
       await revokeSdkClient(projectKey, confirm.client.id);
-      setMsg({ type: 'success', text: `SDK 클라이언트 '${confirm.client.clientName}'가 폐기되었습니다.` });
+      setMsg({ type: 'success', text: `연결된 서비스 '${confirm.client.clientName}'의 키를 폐기했습니다.` });
       closeConfirm();
       await load();
     } catch (e: any) {
@@ -133,7 +134,7 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
             : 'bg-amber-50 text-amber-700 border-amber-200'
       }`}
     >
-      {status}
+      {status === 'ACTIVE' ? '사용 중' : status === 'REVOKED' ? '폐기됨' : status}
     </span>
   );
 
@@ -142,16 +143,14 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
       <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-auto p-6 shadow-2xl border border-slate-200 space-y-5">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-900">
-            SDK 클라이언트 - <span className="font-mono">{projectKey}</span>
+            연결된 서비스 - <span className="font-mono">{projectKey}</span>
           </h3>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600" title="닫기">
-            <X size={16} />
-          </button>
+          <Button size="sm" onClick={onClose} icon={<X size={16} />} title="닫기" aria-label="닫기" />
         </div>
 
         {archived && (
           <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold">
-            보관된 프로젝트입니다. 클라이언트 등록과 키 교체는 할 수 없고, 폐기만 가능합니다.
+            보관된 프로젝트입니다. 서비스 등록과 키 교체는 할 수 없고, 키 폐기만 할 수 있습니다.
           </div>
         )}
 
@@ -165,9 +164,7 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
               <AlertTriangle size={14} />
               <span>{msg.text}</span>
             </div>
-            <button onClick={() => setMsg(null)} className="text-slate-400 hover:text-slate-600">
-              <X size={14} />
-            </button>
+            <Button size="sm" onClick={() => setMsg(null)} icon={<X size={14} />} title="닫기" aria-label="닫기" />
           </div>
         )}
 
@@ -190,45 +187,45 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
               disabled={archived}
-              placeholder="클라이언트 이름 (예: billing-api)"
+              placeholder="서비스 이름 (예: billing-api)"
               className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100"
             />
-            {nameError && <p className="text-[10px] text-rose-600 mt-1">{nameError}</p>}
+            {nameError && <p className="text-[11px] text-rose-600 mt-1">{nameError}</p>}
           </div>
-          <button
+          <Button
             type="submit"
+            variant="primary"
             disabled={archived || busy || !isValidClientName(clientName)}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+            icon={<Plus size={14} />}
           >
-            <Plus size={14} />
             등록
-          </button>
+          </Button>
         </form>
 
         <div className="rounded-xl border border-slate-200 overflow-hidden">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
               <tr>
-                <th className="px-4 py-3">Env</th>
+                <th className="px-4 py-3">환경</th>
                 <th className="px-4 py-3">이름</th>
                 <th className="px-4 py-3">상태</th>
-                <th className="px-4 py-3">키 (prefix / 상태)</th>
+                <th className="px-4 py-3">키 (앞부분 / 상태)</th>
                 <th className="px-4 py-3">마지막 사용</th>
-                <th className="px-4 py-3 text-right">작업</th>
+                <th className="px-4 py-3 text-right">관리</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {loading && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-5 text-center text-slate-400">
+                  <td colSpan={6} className="px-4 py-5 text-center text-slate-500">
                     불러오는 중...
                   </td>
                 </tr>
               )}
               {!loading && data.clients.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-5 text-center text-slate-400">
-                    등록된 SDK 클라이언트가 없습니다.
+                  <td colSpan={6} className="px-4 py-5 text-center text-slate-500">
+                    등록된 서비스가 없습니다.
                   </td>
                 </tr>
               )}
@@ -240,11 +237,11 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
                     <td className="px-4 py-3 font-mono font-bold text-slate-900">{c.clientName}</td>
                     <td className="px-4 py-3">{statusBadge(c.status)}</td>
                     <td className="px-4 py-3 space-y-0.5">
-                      {c.keys.length === 0 && <span className="text-slate-400">-</span>}
+                      {c.keys.length === 0 && <span className="text-slate-500">-</span>}
                       {c.keys.map((k) => (
                         <div key={k.keyPrefix} className="font-mono text-[11px]">
-                          {k.keyPrefix}… <span className="text-slate-500 font-sans">({k.status}</span>
-                          {k.expiresAt && <span className="text-slate-400 font-sans">, 만료 {fmt(k.expiresAt)}</span>}
+                          {k.keyPrefix}… <span className="text-slate-500 font-sans">({k.status === 'ACTIVE' ? '사용 중' : k.status === 'RETIRING' ? '곧 만료' : k.status === 'REVOKED' ? '폐기됨' : k.status}</span>
+                          {k.expiresAt && <span className="text-slate-500 font-sans">, 만료 {fmt(k.expiresAt)}</span>}
                           <span className="text-slate-500 font-sans">)</span>
                         </div>
                       ))}
@@ -252,22 +249,23 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
                     <td className="px-4 py-3 font-mono text-[11px] text-slate-500">{fmt(c.lastUsedAt)}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
+                        <Button
+                          size="sm"
                           onClick={() => setConfirm({ kind: 'rotate', client: c })}
                           disabled={archived || revoked}
-                          className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-bold text-xs flex items-center gap-1"
+                          icon={<RefreshCw size={12} />}
                         >
-                          <RefreshCw size={12} />
-                          교체
-                        </button>
-                        <button
+                          키 교체
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
                           onClick={() => setConfirm({ kind: 'revoke', client: c })}
                           disabled={revoked}
-                          className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-bold text-xs flex items-center gap-1"
+                          icon={<ShieldOff size={12} />}
                         >
-                          <ShieldOff size={12} />
-                          폐기
-                        </button>
+                          키 폐기
+                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -278,14 +276,14 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
         </div>
 
         <div>
-          <h4 className="text-xs font-bold text-slate-700 mb-2">최근 24시간 키 없는 요청</h4>
+          <h4 className="text-xs font-bold text-slate-700 mb-2">최근 24시간 동안 키 없이 들어온 요청</h4>
           <div className="rounded-xl border border-slate-200 overflow-hidden">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
                 <tr>
-                  <th className="px-4 py-2.5">Env</th>
-                  <th className="px-4 py-2.5">인스턴스</th>
-                  <th className="px-4 py-2.5">경로 그룹</th>
+                  <th className="px-4 py-2.5">환경</th>
+                  <th className="px-4 py-2.5">실행 중인 서버</th>
+                  <th className="px-4 py-2.5">요청 경로</th>
                   <th className="px-4 py-2.5">마지막 요청</th>
                   <th className="px-4 py-2.5 text-right">횟수</th>
                 </tr>
@@ -293,8 +291,8 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {data.keyless.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-4 py-4 text-center text-slate-400">
-                      최근 24시간 동안 키 없는 요청이 없습니다.
+                    <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
+                      최근 24시간 동안 키 없이 들어온 요청이 없습니다.
                     </td>
                   </tr>
                 )}
@@ -317,9 +315,9 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
         <div className="fixed inset-0 bg-slate-900/60 z-[55] flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <h3 className="text-base font-bold text-slate-900">키 교체 - {confirm.client.clientName}</h3>
-            <p className="text-xs text-slate-600">새 키를 발급합니다. 기존 키는 유예 시간 동안만 계속 사용할 수 있습니다.</p>
+            <p className="text-xs text-slate-600">새 키를 발급합니다. 기존 키는 아래 유지 시간 동안만 계속 쓸 수 있습니다.</p>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">유예 시간 (시간, 1~168)</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1">기존 키 유지 시간 (1~168시간)</label>
               <input
                 type="number"
                 min={1}
@@ -329,19 +327,15 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
                 onChange={(e) => setGraceHours(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
-              {!graceValid && <p className="text-[10px] text-rose-600 mt-1">1~168 사이의 정수를 입력하세요.</p>}
+              {!graceValid && <p className="text-[11px] text-rose-600 mt-1">1~168 사이의 정수를 입력하세요.</p>}
             </div>
             <div className="flex gap-2 pt-3 border-t border-slate-100">
-              <button onClick={closeConfirm} className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold">
+              <Button className="w-1/3 justify-center" onClick={closeConfirm}>
                 취소
-              </button>
-              <button
-                onClick={handleRotate}
-                disabled={busy || !graceValid}
-                className="w-2/3 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
-              >
-                교체
-              </button>
+              </Button>
+              <Button variant="primary" className="w-2/3 justify-center" onClick={handleRotate} disabled={busy || !graceValid}>
+                키 교체
+              </Button>
             </div>
           </div>
         </div>
@@ -350,11 +344,11 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
       {confirm?.kind === 'revoke' && (
         <div className="fixed inset-0 bg-slate-900/60 z-[55] flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <h3 className="text-base font-bold text-slate-900">클라이언트 폐기 - {confirm.client.clientName}</h3>
-            <p className="text-xs text-rose-700 font-semibold">즉시 모든 키가 무효화됩니다.</p>
+            <h3 className="text-base font-bold text-slate-900">키 폐기 - {confirm.client.clientName}</h3>
+            <p className="text-xs text-rose-700 font-semibold">폐기하면 이 서비스의 모든 키가 바로 쓸 수 없게 됩니다.</p>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                확인을 위해 클라이언트 이름 <span className="font-mono">{confirm.client.clientName}</span>을(를) 입력하세요
+                확인을 위해 서비스 이름 <span className="font-mono">{confirm.client.clientName}</span>을(를) 입력하세요
               </label>
               <input
                 type="text"
@@ -364,16 +358,17 @@ export const SdkClientPanel: React.FC<Props> = ({ projectKey, archived, onClose,
               />
             </div>
             <div className="flex gap-2 pt-3 border-t border-slate-100">
-              <button onClick={closeConfirm} className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold">
+              <Button className="w-1/3 justify-center" onClick={closeConfirm}>
                 취소
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="danger"
+                className="w-2/3 justify-center"
                 onClick={handleRevoke}
                 disabled={busy || revokeInput !== confirm.client.clientName}
-                className="w-2/3 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
               >
-                폐기
-              </button>
+                키 폐기
+              </Button>
             </div>
           </div>
         </div>

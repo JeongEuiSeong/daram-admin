@@ -3,7 +3,7 @@ import { LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { AuthSessionUser } from '../types';
 import { NAV_ITEMS, NavTab } from '../navigation';
 
-const ROLE_LABELS: Record<AuthSessionUser['role'], string> = {
+export const ROLE_LABELS: Record<AuthSessionUser['role'], string> = {
   SUPER_ADMIN: '최고관리자',
   PLATFORM_ADMIN: '플랫폼 관리자',
   PROJECT_ADMIN: '프로젝트 관리자',

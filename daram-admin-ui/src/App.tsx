@@ -21,6 +21,7 @@ import { BatchManagementPage } from './pages/BatchManagementPage';
 import { ProjectManagementPage } from './pages/ProjectManagementPage';
 import { useProjectRole } from './hooks/useProjectRole';
 import { ShieldAlert, FolderX } from 'lucide-react';
+import { Button } from './components/Button';
 
 const MENU_CODE_MAP = Object.fromEntries(NAV_ITEMS.map((item) => [item.id, item.menuCode])) as Record<NavTab, string>;
 
@@ -147,16 +148,13 @@ export const App: React.FC = () => {
           <div className="w-16 h-16 bg-rose-50 text-rose-600 rounded-full flex items-center justify-center mb-3">
             <ShieldAlert size={36} />
           </div>
-          <h3 className="text-lg font-bold text-slate-900">접근 권한이 없습니다 (403 Forbidden)</h3>
+          <h3 className="text-lg font-bold text-slate-900">이 화면을 볼 권한이 없습니다</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm">
-            현재 계정에는 이 화면에 대한 인가가 부여되지 않았습니다. 프로젝트 운영자 또는 최고 관리자에게 권한을 요청하세요.
+            현재 계정에는 이 화면을 볼 수 있는 권한이 없습니다. 프로젝트 운영자 또는 최고관리자에게 권한을 요청하세요.
           </p>
-          <button
-            onClick={() => handleSelectTab('dashboard')}
-            className="mt-5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm"
-          >
-            대시보드로 돌아가기
-          </button>
+          <Button variant="primary" className="mt-5" onClick={() => handleSelectTab('dashboard')}>
+            현황 화면으로 돌아가기
+          </Button>
         </div>
       );
     }
@@ -173,14 +171,11 @@ export const App: React.FC = () => {
           </div>
           <h3 className="text-lg font-bold text-slate-900">프로젝트 목록을 불러오지 못했습니다</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm">
-            네트워크 또는 서버 오류일 수 있습니다. 잠시 후 다시 시도하세요.
+            네트워크나 서버에 문제가 있을 수 있습니다. 잠시 후 다시 시도해 주세요.
           </p>
-          <button
-            onClick={() => { setProjectsLoaded(false); loadProjects(); }}
-            className="mt-5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm"
-          >
+          <Button variant="primary" className="mt-5" onClick={() => { setProjectsLoaded(false); loadProjects(); }}>
             다시 시도
-          </button>
+          </Button>
         </div>
       );
     }
@@ -192,13 +187,13 @@ export const App: React.FC = () => {
           </div>
           <h3 className="text-lg font-bold text-slate-900">배정된 프로젝트가 없습니다</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm">
-            프로젝트 운영자 또는 최고 관리자에게 프로젝트 접근 권한을 요청하세요.
+            프로젝트 운영자 또는 최고관리자에게 프로젝트 접근 권한을 요청하세요.
           </p>
         </div>
       );
     }
     if (!projectsLoaded && !projectAgnostic) {
-      return <div className="p-6 text-xs text-slate-400">프로젝트 목록을 불러오는 중...</div>;
+      return <div className="p-6 text-xs text-slate-500">프로젝트 목록을 불러오는 중...</div>;
     }
 
     // 쓰기 권한 = 선택 프로젝트에서의 역할(OPERATOR/SUPER_ADMIN) 이면서 메뉴 쓰기 권한 보유

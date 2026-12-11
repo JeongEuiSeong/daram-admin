@@ -11,6 +11,8 @@ import {
 } from '../api/client';
 import { ProjectDeleteWizard } from '../components/ProjectDeleteWizard';
 import { SdkClientPanel } from '../components/SdkClientPanel';
+import { Button } from '../components/Button';
+import { navLabel } from '../navigation';
 import { AlertTriangle, Archive, Check, FolderKanban, KeyRound, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 
 interface Props {
@@ -24,7 +26,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const fmt = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('ko-KR') : '-');
 
-/** 영구 삭제 가능 시각까지 남은 기간 (이미 지났으면 null) */
+/** 완전 삭제 가능 시각까지 남은 기간 (이미 지났으면 null) */
 const remainingUntil = (iso?: string | null): string | null => {
   if (!iso) return null;
   const ms = new Date(iso).getTime() - Date.now();
@@ -91,7 +93,7 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
 
   const keyError =
     modal?.mode === 'create' && formKey && !KEY_PATTERN.test(formKey)
-      ? '소문자/숫자/하이픈, 3~64자, 영문 소문자 또는 숫자로 시작해야 합니다.'
+      ? '소문자, 숫자, 하이픈만 쓸 수 있고 3~64자여야 합니다. 소문자나 숫자로 시작해야 합니다.'
       : null;
 
   const handleSave = async (e: React.FormEvent) => {
@@ -108,10 +110,10 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
           description: formDesc.trim() || undefined,
           initialOperatorUserId: formOperatorId ? Number(formOperatorId) : null,
         });
-        setMsg({ type: 'success', text: `프로젝트 '${formKey}'가 등록되었습니다.` });
+        setMsg({ type: 'success', text: `프로젝트 '${formKey}'을(를) 등록했습니다.` });
       } else {
         await updateProject(modal.project.projectKey, { name: formName.trim(), description: formDesc.trim() || undefined });
-        setMsg({ type: 'success', text: `프로젝트 '${modal.project.projectKey}'가 수정되었습니다.` });
+        setMsg({ type: 'success', text: `프로젝트 '${modal.project.projectKey}'을(를) 수정했습니다.` });
       }
       setModal(null);
       await load();
@@ -124,11 +126,11 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
   };
 
   const handleArchive = async (p: ProjectSummary) => {
-    if (!window.confirm(`프로젝트 '${p.projectKey}'를 보관하시겠습니까?\n보관 후에는 운영 화면에서 선택할 수 없으며, 7일 경과 후 영구 삭제할 수 있습니다.`)) return;
+    if (!window.confirm(`프로젝트 '${p.projectKey}'을(를) 보관하시겠습니까?\n보관하면 다른 화면에서 선택할 수 없고, 7일이 지난 뒤에 완전히 삭제할 수 있습니다.`)) return;
     setMsg(null);
     try {
       await archiveProject(p.projectKey);
-      setMsg({ type: 'success', text: `프로젝트 '${p.projectKey}'가 보관되었습니다.` });
+      setMsg({ type: 'success', text: `프로젝트 '${p.projectKey}'을(를) 보관했습니다.` });
       await load();
       onChanged();
     } catch (e: any) {
@@ -137,11 +139,11 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
   };
 
   const handleRestore = async (p: ProjectSummary) => {
-    if (!window.confirm(`프로젝트 '${p.projectKey}'를 복구하시겠습니까?`)) return;
+    if (!window.confirm(`프로젝트 '${p.projectKey}'을(를) 되살리시겠습니까?`)) return;
     setMsg(null);
     try {
       await restoreProject(p.projectKey);
-      setMsg({ type: 'success', text: `프로젝트 '${p.projectKey}'가 복구되었습니다.` });
+      setMsg({ type: 'success', text: `프로젝트 '${p.projectKey}'을(를) 되살렸습니다.` });
       await load();
       onChanged();
     } catch (e: any) {
@@ -155,19 +157,15 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <FolderKanban size={20} className="text-indigo-600" />
-            프로젝트 관리
+            {navLabel('project-management')}
           </h2>
           <p className="text-sm text-slate-500">
-            프로젝트 등록/수정, 보관/복구, 7일 경과 후 영구 삭제(키 확인 + OTP 재인증)를 수행합니다. 최고관리자 전용.
+            프로젝트를 등록·수정하고, 보관하거나 되살립니다. 보관 후 7일이 지나면 완전히 삭제할 수 있으며, 이때 프로젝트 키 입력과 OTP 인증이 필요합니다. 최고관리자만 사용할 수 있습니다.
           </p>
         </div>
-        <button
-          onClick={openCreate}
-          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
-        >
-          <Plus size={15} />
+        <Button variant="primary" onClick={openCreate} icon={<Plus size={15} />}>
           프로젝트 등록
-        </button>
+        </Button>
       </div>
 
       {msg && (
@@ -180,9 +178,7 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
             {msg.type === 'success' ? <Check size={16} /> : <AlertTriangle size={16} />}
             <span>{msg.text}</span>
           </div>
-          <button onClick={() => setMsg(null)} className="text-slate-400 hover:text-slate-600">
-            <X size={14} />
-          </button>
+          <Button size="sm" onClick={() => setMsg(null)} icon={<X size={14} />} title="닫기" aria-label="닫기" />
         </div>
       )}
 
@@ -193,23 +189,23 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
               <th className="px-6 py-3.5">프로젝트 키</th>
               <th className="px-6 py-3.5">이름</th>
               <th className="px-6 py-3.5">상태</th>
-              <th className="px-6 py-3.5">멤버 수</th>
-              <th className="px-6 py-3.5">생성일</th>
-              <th className="px-6 py-3.5">보관일</th>
-              <th className="px-6 py-3.5 text-right">작업</th>
+              <th className="px-6 py-3.5">참여 인원</th>
+              <th className="px-6 py-3.5">만든 날</th>
+              <th className="px-6 py-3.5">보관한 날</th>
+              <th className="px-6 py-3.5 text-right">관리</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-slate-700">
             {loading && (
               <tr>
-                <td colSpan={7} className="px-6 py-6 text-center text-slate-400">
+                <td colSpan={7} className="px-6 py-6 text-center text-slate-500">
                   불러오는 중...
                 </td>
               </tr>
             )}
             {!loading && projects.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-6 py-6 text-center text-slate-400">
+                <td colSpan={7} className="px-6 py-6 text-center text-slate-500">
                   등록된 프로젝트가 없습니다.
                 </td>
               </tr>
@@ -227,7 +223,7 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
                         archived ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       }`}
                     >
-                      {p.status}
+                      {archived ? '보관됨' : p.status === 'ACTIVE' ? '사용 중' : p.status}
                     </span>
                   </td>
                   <td className="px-6 py-4 font-mono">{p.memberCount}</td>
@@ -238,47 +234,40 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
                   </td>
                   <td className="px-6 py-4">
                     <div className="flex items-center justify-end gap-1.5">
-                      <button
+                      <Button
+                        size="sm"
                         onClick={() => setSdkTarget(p)}
-                        className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg"
-                        title="SDK 클라이언트"
-                      >
-                        <KeyRound size={14} />
-                      </button>
-                      <button
+                        icon={<KeyRound size={14} />}
+                        title="연결된 서비스 관리"
+                        aria-label="연결된 서비스 관리"
+                      />
+                      <Button
+                        size="sm"
                         onClick={() => openEdit(p)}
-                        className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg"
-                        title="수정"
-                      >
-                        <Pencil size={14} />
-                      </button>
+                        icon={<Pencil size={14} />}
+                        title="프로젝트 수정"
+                        aria-label="프로젝트 수정"
+                      />
                       {archived ? (
                         <>
-                          <button
-                            onClick={() => handleRestore(p)}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center gap-1"
-                          >
-                            <RotateCcw size={12} />
-                            복구
-                          </button>
-                          <button
+                          <Button size="sm" onClick={() => handleRestore(p)} icon={<RotateCcw size={12} />}>
+                            되살리기
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
                             onClick={() => setDeleteTarget(p)}
                             disabled={!!remaining}
-                            title={remaining ?? '영구 삭제'}
-                            className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-bold text-xs flex items-center gap-1"
+                            title={remaining ?? '완전히 삭제'}
+                            icon={<Trash2 size={12} />}
                           >
-                            <Trash2 size={12} />
-                            영구 삭제
-                          </button>
+                            완전 삭제
+                          </Button>
                         </>
                       ) : (
-                        <button
-                          onClick={() => handleArchive(p)}
-                          className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs flex items-center gap-1"
-                        >
-                          <Archive size={12} />
+                        <Button size="sm" onClick={() => handleArchive(p)} icon={<Archive size={12} />}>
                           보관
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </td>
@@ -309,10 +298,10 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-500"
                 />
                 {keyError ? (
-                  <p className="text-[10px] text-rose-600 mt-1">{keyError}</p>
+                  <p className="text-[11px] text-rose-600 mt-1">{keyError}</p>
                 ) : (
-                  <p className="text-[10px] text-slate-400 mt-1">
-                    {modal.mode === 'edit' ? '프로젝트 키는 생성 후 변경할 수 없습니다.' : '소문자/숫자/하이픈, 3~64자. 생성 후 변경 불가.'}
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {modal.mode === 'edit' ? '프로젝트 키는 만든 뒤에는 바꿀 수 없습니다.' : '소문자, 숫자, 하이픈만 쓸 수 있고 3~64자입니다. 만든 뒤에는 바꿀 수 없습니다.'}
                   </p>
                 )}
               </div>
@@ -337,7 +326,7 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
               </div>
               {modal.mode === 'create' && (
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">초기 운영자 (선택)</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">처음 운영자 (선택)</label>
                   <select
                     value={formOperatorId}
                     onChange={(e) => setFormOperatorId(e.target.value)}
@@ -353,20 +342,12 @@ export const ProjectManagementPage: React.FC<Props> = ({ onChanged, onSessionLos
                 </div>
               )}
               <div className="flex gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setModal(null)}
-                  className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
-                >
+                <Button className="w-1/3 justify-center" onClick={() => setModal(null)}>
                   취소
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || !!keyError}
-                  className="w-2/3 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold"
-                >
+                </Button>
+                <Button type="submit" variant="primary" className="w-2/3 justify-center" disabled={saving || !!keyError}>
                   {modal.mode === 'create' ? '등록' : '저장'}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
