@@ -9,7 +9,7 @@
 | 문서 | 대상 / 목적 | 핵심 내용 |
 | :--- | :--- | :--- |
 | **[01. 프로젝트 개요 및 아키텍처](file:///Users/jes/workspace/daram-admin/docs/01-project-overview.md)** | 전체 시스템 조감도 파악 | 프로젝트 목적, 3-Plane 아키텍처, 6개 모듈 구성, 모노레포 유지 기준, 3-DB 분리 구성 |
-| **[02. 기능 명세, DB 스키마 및 API](file:///Users/jes/workspace/daram-admin/docs/02-features-and-architecture.md)** | 구현 범위 및 기술 상세 확인 | 금융권 보안(2FA/RBAC/감사로그), 설정/시크릿 배포, SDK 분산 거버넌스, 정기 작업(배치) 거버넌스, V1~V8 스키마, SDK 클라이언트 키 인증, REST API 맵 |
+| **[02. 기능 명세, DB 스키마 및 API](file:///Users/jes/workspace/daram-admin/docs/02-features-and-architecture.md)** | 구현 범위 및 기술 상세 확인 | 금융권 보안(2FA/RBAC/감사로그), 설정/시크릿 배포, SDK 분산 거버넌스, 정기 작업(배치) 거버넌스, V1~V10 스키마, SDK 클라이언트 키 인증, REST API 맵 |
 | **[03. 설치, 실행 및 SDK 사용 가이드](file:///Users/jes/workspace/daram-admin/docs/03-getting-started-and-usage.md)** | 로컬 실행, 테스트 및 개발 연동 | 빌드/테스트, 3-포트 기동, 시드 계정 & Google OTP 생성, 비즈니스 서비스 SDK 코드 예제, SDK 클라이언트 키 적용·ENFORCE 전환 절차 |
 | **[04. 향후 로드맵 및 해야 할 일](file:///Users/jes/workspace/daram-admin/docs/04-roadmap-and-next-steps.md)** | 다음 작업 착수 | 2단계 부하 제어 & 서킷 가디언, 멀티 타깃 웹훅 고도화, 프로덕션 하드닝 과제, 카오스 시뮬레이터 |
 | **[05. 설정 경계 기준 (k8s ↔ 다람)](file:///Users/jes/workspace/daram-admin/docs/05-configuration-boundary.md)** | 값의 위치 판단, 운영 전환 | 판단 질문 2개, 표준 환경 변수 4개, `config-boundary.mode` WARN→STRICT 전환, 정책 선언, 기동 요약 로그 읽는 법 |

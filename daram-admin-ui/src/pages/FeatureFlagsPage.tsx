@@ -89,7 +89,7 @@ export const FeatureFlagsPage: React.FC<FeatureFlagsProps> = ({
       await saveDraft(projectKey, envType, newSnap);
       setSnapshot(newSnap);
       setFlags(updatedFlags);
-      setActionMsg({ type: 'success', text: successMessage });
+      setActionMsg({ type: 'success', text: successMessage + ' (배포 후 반영)' });
     } catch (err: any) {
       setActionMsg({ type: 'error', text: '저장 실패: ' + (err.message || err) });
     }
@@ -198,7 +198,7 @@ export const FeatureFlagsPage: React.FC<FeatureFlagsProps> = ({
             {navLabel('feature-flags')}
           </h2>
           <p className="text-sm text-slate-500">
-            기능을 일부 사용자에게만 단계적으로 열거나, 문제가 생기면 바로 끌 수 있습니다.
+            기능을 일부 사용자에게만 단계적으로 열거나 끌 수 있습니다. 변경 내용은 '설정 변경·배포'에서 배포해야 서비스에 반영됩니다.
           </p>
         </div>
 

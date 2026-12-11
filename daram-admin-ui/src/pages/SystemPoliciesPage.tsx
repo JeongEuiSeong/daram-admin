@@ -101,7 +101,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
       await saveDraft(projectKey, envType, newSnap);
       setSnapshot(newSnap);
       setPolicies(updatedPolicies);
-      setActionMsg({ type: 'success', text: successMessage });
+      setActionMsg({ type: 'success', text: successMessage + ' (배포 후 반영)' });
     } catch (err: any) {
       setActionMsg({ type: 'error', text: '저장 실패: ' + (err.message || err) });
     }
@@ -190,7 +190,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
             {navLabel('system-policies')}
           </h2>
           <p className="text-sm text-slate-500">
-            서비스를 다시 배포하지 않고도 바꿀 수 있는 운영 값을 관리합니다.
+            서비스를 다시 배포하지 않고도 바꿀 수 있는 운영 값을 관리합니다. 변경 내용은 '설정 변경·배포'에서 배포해야 서비스에 반영됩니다.
           </p>
         </div>
 
@@ -239,7 +239,7 @@ export const SystemPoliciesPage: React.FC<SystemPoliciesProps> = ({
         <div className="bg-white rounded-xl border border-dashed border-slate-300 p-12 text-center space-y-3">
           <FileCode2 size={32} className="mx-auto text-slate-300" />
           <p className="text-sm font-semibold text-slate-600">등록된 운영 설정값이 없습니다.</p>
-          <p className="text-xs text-slate-500">운영 설정값을 등록하면 서비스 재배포 없이 값을 바꿀 수 있습니다.</p>
+          <p className="text-xs text-slate-500">운영 설정값을 등록한 뒤 '설정 변경·배포'에서 배포하면 서비스에 반영됩니다.</p>
           {canWrite && (
             <Button variant="primary" onClick={handleOpenAdd} icon={<Plus size={14} />} className="mt-2">
               첫 설정값 등록

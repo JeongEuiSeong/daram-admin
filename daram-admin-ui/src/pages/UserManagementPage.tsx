@@ -266,7 +266,7 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
             {navLabel('user-management')}
           </h2>
           <p className="text-sm text-slate-500">
-            프로젝트별 역할(운영자/조회자)을 지정하고, 새 사용자를 만들거나 기존 사용자를 프로젝트에 추가합니다{isSuper ? '. 잠금 해제, 휴면 복구, 비밀번호 변경도 여기서 합니다' : ''}.
+            프로젝트별 역할(운영자/조회자)을 지정하고, 새 사용자를 만들거나 기존 사용자를 프로젝트에 추가합니다{isSuper ? '. 잠금 해제, 휴면 해제, 비밀번호 변경도 여기서 합니다' : ''}.
           </p>
         </div>
 

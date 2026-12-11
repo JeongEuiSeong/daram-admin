@@ -33,7 +33,7 @@ npm run build --prefix daram-admin-ui
 ```bash
 java -Dserver.port=8080 -jar daram-management-api/target/daram-management-api-1.0.0-SNAPSHOT.jar
 ```
-- 기동 시 Flyway `V1` ~ `V8`이 자동 적용되며 `./data/daramdb.mv.db`에 영구 저장됩니다.
+- 기동 시 Flyway `V1` ~ `V10`이 자동 적용되며 `./data/daramdb.mv.db`에 영구 저장됩니다.
 - 헬스체크: `curl http://localhost:8080/actuator/health` $\rightarrow$ `{"status":"UP"}`
 
 ### 2) Sample Business & Batch Service (`:8081`) 기동
@@ -210,5 +210,5 @@ env:
 
 ## 6. 로컬 개발 DB(`H2`) 관련 팁
 - DB 파일 위치: `./data/daramdb.mv.db` (`.gitignore` 대상)
-- 초기 상태로 완전히 리셋하고 싶다면 `8080` 프로세스를 중지한 뒤 `./data/daramdb*` 파일을 삭제하고 다시 기동하면 Flyway `V1~V8`과 `DataInitializer`가 깨끗하게 재실행됩니다.
+- 초기 상태로 완전히 리셋하고 싶다면 `8080` 프로세스를 중지한 뒤 `./data/daramdb*` 파일을 삭제하고 다시 기동하면 Flyway `V1~V10`과 `DataInitializer`가 깨끗하게 재실행됩니다.
 - **참고:** `admin` 계정의 비밀번호가 5회 실패로 잠기고 다른 `SUPER_ADMIN` 계정이 없을 때는, 로컬 H2 DB를 리셋하거나 H2 `AUTO_SERVER=TRUE` 연결로 `users` 테이블의 `status='ACTIVE', failed_login_attempts=0` 복구가 필요합니다.

@@ -209,7 +209,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
       await saveDraft(projectKey, envType, newSnap);
       setSnapshot(newSnap);
       setSystems(updatedSystems);
-      setActionMsg({ type: 'success', text: successMessage });
+      setActionMsg({ type: 'success', text: successMessage + ' (배포 후 반영)' });
     } catch (err: any) {
       setActionMsg({ type: 'error', text: '저장 실패: ' + (err.message || err) });
     }
@@ -453,7 +453,7 @@ export const ApiConfigPage: React.FC<ApiConfigProps> = ({
             {navLabel('api-config')}
           </h2>
           <p className="text-sm text-slate-500">
-            연동하는 외부 시스템과 API를 등록하고, 응답 대기 시간·재시도 같은 설정을 관리합니다.
+            연동하는 외부 시스템과 API를 등록하고, 응답 대기 시간·재시도 같은 설정을 관리합니다. 변경 내용은 '설정 변경·배포'에서 배포해야 반영됩니다.
           </p>
         </div>
 
