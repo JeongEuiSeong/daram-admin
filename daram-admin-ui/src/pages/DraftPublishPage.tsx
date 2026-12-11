@@ -10,6 +10,8 @@ import {
   publishSnapshot,
 } from '../api/client';
 import { CheckCircle2, AlertCircle, Send, Check, X, ShieldAlert, Sparkles } from 'lucide-react';
+import { Button } from '../components/Button';
+import { navLabel } from '../navigation';
 import { ConfigDiffView, hasConfigChanges } from '../components/ConfigDiffView';
 import { PolicyRemovalWarning } from '../components/PolicyRemovalWarning';
 
@@ -62,9 +64,9 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
     try {
       const result = await validateDraft(projectKey, envType);
       if (result.valid) {
-        setActionMsg({ type: 'success', text: '정적 검증(Static Validation)을 완벽히 통과했습니다!' });
+        setActionMsg({ type: 'success', text: '저장 전 점검을 통과했습니다.' });
       } else {
-        setActionMsg({ type: 'error', text: '검증 실패: ' + result.errors.join(', ') });
+        setActionMsg({ type: 'error', text: '점검 실패: ' + result.errors.join(', ') });
       }
       loadDraft();
     } catch (e: any) {
@@ -87,7 +89,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
     setActionMsg(null);
     try {
       await approveDraft(projectKey, envType);
-      setActionMsg({ type: 'success', text: '승인이 완료되었습니다. 이제 Publish 할 수 있습니다.' });
+      setActionMsg({ type: 'success', text: '승인이 완료되었습니다. 이제 배포할 수 있습니다.' });
       loadDraft();
     } catch (e: any) {
       setActionMsg({ type: 'error', text: e.message });
@@ -109,7 +111,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
     }
   };
 
-  // 배포된 스냅샷과 내용이 같으면 Publish 해도 바뀌는 것이 없으므로 버튼을 비활성화
+  // 배포된 버전과 내용이 같으면 배포해도 바뀌는 것이 없으므로 버튼을 비활성화
   const noChanges =
     !!draft && baseline.state === 'ready' && !hasConfigChanges(baseline.snapshot?.contentJson ?? null, draft.contentJson);
 
@@ -119,7 +121,7 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
       const snap = await publishSnapshot(projectKey, envType);
       setActionMsg({
         type: 'success',
-        text: `불변 스냅샷 v${snap.version} (ID: ${snap.snapshotId}) 배포 및 Outbox 이벤트 발행이 완료되었습니다!`,
+        text: `배포 버전 v${snap.version} (ID: ${snap.snapshotId}) 배포가 완료되었습니다.`,
       });
       loadDraft();
     } catch (e: any) {
@@ -151,15 +153,15 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">설정 Draft & 거버넌스 배포 파이프라인</h2>
+          <h2 className="text-xl font-bold text-slate-900">{navLabel('draft-publish')}</h2>
           <p className="text-sm text-slate-500">
-            Draft 검증 → (PROD 승인 워크플로) → Immutable Snapshot Publish 과정을 관리합니다.
+            작성 중 변경을 점검하고, 필요하면(PROD) 승인을 거쳐 배포합니다.
           </p>
         </div>
         {!canWrite && (
-          <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+          <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[13px] font-semibold flex items-center gap-1.5 shadow-sm">
             <ShieldAlert size={14} className="text-amber-600" />
-            읽기 전용 모드 (조회 권한만 있습니다)
+            읽기 전용 (조회 권한만 있습니다)
           </span>
         )}
       </div>
@@ -181,16 +183,16 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
             <div className="flex items-center gap-3">
               <span className="text-sm font-semibold text-slate-600">현재 상태:</span>
               {statusBadge(draft.status)}
-              <span className="text-xs text-slate-400 font-mono">
+              <span className="text-[13px] text-slate-500">
                 작성자: <b className="text-slate-700">{draft.createdBy}</b>
               </span>
               {draft.requestedBy && (
-                <span className="text-xs text-slate-400 font-mono">
+                <span className="text-[13px] text-slate-500">
                   요청자: <b className="text-slate-700">{draft.requestedBy}</b>
                 </span>
               )}
               {draft.approvedBy && (
-                <span className="text-xs text-slate-400 font-mono">
+                <span className="text-[13px] text-slate-500">
                   승인자: <b className="text-slate-700">{draft.approvedBy}</b>
                 </span>
               )}
@@ -199,73 +201,69 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
             {/* Pipeline Action Buttons */}
             {canWrite && (
               <div className="flex items-center gap-2">
-                <button
+                <Button
+                  variant="secondary"
+                  icon={<Sparkles size={14} className="text-indigo-600" />}
                   onClick={handleValidate}
-                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Sparkles size={14} className="text-indigo-600" />
-                  정적 검증 실행
-                </button>
+                  저장 전 점검
+                </Button>
 
                 {envType === 'PROD' && draft.status === 'VALIDATED' && (
-                  <button
-                    onClick={handleRequestApproval}
-                    className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
-                  >
-                    <Send size={14} />
+                  <Button variant="primary" icon={<Send size={14} />} onClick={handleRequestApproval}>
                     PROD 승인 요청
-                  </button>
+                  </Button>
                 )}
 
                 {envType === 'PROD' && draft.status === 'PENDING_APPROVAL' && (
                   <>
-                    <button
+                    <Button
+                      variant="primary"
+                      icon={<Check size={14} />}
                       onClick={handleApprove}
                       disabled={isRequester}
                       title={isRequester ? '작성자 또는 승인 요청자는 승인·반려할 수 없습니다' : undefined}
-                      className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
                     >
-                      <Check size={14} />
-                      승인 (Approve)
-                    </button>
-                    <button
+                      승인
+                    </Button>
+                    <Button
+                      variant="danger"
+                      icon={<X size={14} />}
                       onClick={() => setRejecting(true)}
                       disabled={rejecting || isRequester}
                       title={isRequester ? '작성자 또는 승인 요청자는 승인·반려할 수 없습니다' : undefined}
-                      className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm"
                     >
-                      <X size={14} />
-                      반려 (Reject)
-                    </button>
+                      반려
+                    </Button>
                   </>
                 )}
 
                 {((envType !== 'PROD' && (draft.status === 'VALIDATED' || draft.status === 'APPROVED')) ||
                   (envType === 'PROD' && draft.status === 'APPROVED')) && (
-                  <button
+                  <Button
+                    variant="primary"
+                    icon={<Send size={14} />}
                     onClick={handlePublish}
                     disabled={noChanges}
-                    title={noChanges ? '배포된 스냅샷과 동일하여 배포할 변경 사항이 없습니다.' : undefined}
-                    className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-indigo-500/20"
+                    title={noChanges ? '현재 배포된 버전과 동일하여 배포할 변경 사항이 없습니다.' : undefined}
                   >
-                    <Send size={14} />
-                    불변 스냅샷 Publish
-                  </button>
+                    배포하기
+                  </Button>
                 )}
               </div>
             )}
           </div>
 
           {canWrite && isRequester && draft.status === 'PENDING_APPROVAL' && envType === 'PROD' && (
-            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              작성자 또는 승인 요청자는 승인·반려할 수 없습니다. 같은 프로젝트의 다른 운영자 또는 최고관리자가 승인/반려해야 합니다.
+            <p className="text-[13px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              작성자 또는 승인 요청자는 승인·반려할 수 없습니다. 같은 프로젝트의 다른 운영자 또는 최고관리자가 승인·반려해야 합니다.
             </p>
           )}
 
           {rejecting && (
             <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg space-y-2">
-              <label htmlFor="reject-reason" className="block text-xs font-semibold text-rose-800">
-                반려 사유 (필수) — 작성자에게 전달되고 감사 로그에 기록됩니다.
+              <label htmlFor="reject-reason" className="block text-sm font-semibold text-rose-800">
+                반려 사유 (필수) — 작성자에게 전달되고 작업 기록에 남습니다.
               </label>
               <textarea
                 id="reject-reason"
@@ -275,31 +273,27 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
                 placeholder="예: PG 결제 API readTimeout 15초는 과도합니다. 기존 4초를 유지해 주세요."
-                className="w-full rounded-md border border-rose-200 bg-white p-2 text-xs focus:outline-none focus:ring-2 focus:ring-rose-300"
+                className="w-full rounded-md border border-rose-200 bg-white p-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-300"
               />
               <div className="flex justify-end gap-2">
-                <button
+                <Button
+                  variant="secondary"
                   onClick={() => {
                     setRejecting(false);
                     setRejectReason('');
                   }}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold"
                 >
                   취소
-                </button>
-                <button
-                  onClick={handleReject}
-                  disabled={!rejectReason.trim()}
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold"
-                >
+                </Button>
+                <Button variant="danger" onClick={handleReject} disabled={!rejectReason.trim()}>
                   반려 확정
-                </button>
+                </Button>
               </div>
             </div>
           )}
 
           {draft.validationError && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 flex items-start gap-2">
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-[13px] text-rose-700 flex items-start gap-2">
               <ShieldAlert size={16} className="shrink-0 mt-0.5" />
               <div>
                 <p className="font-semibold">검증 또는 승인 거부 사유:</p>
@@ -309,11 +303,11 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
           )}
 
           {baseline.state === 'loading' ? (
-            <p className="text-xs text-slate-400">배포된 스냅샷과 비교하는 중...</p>
+            <p className="text-[13px] text-slate-500">현재 배포된 버전과 비교하는 중...</p>
           ) : baseline.state === 'error' ? (
             <div className="space-y-2">
-              <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800">
-                비교 기준(최신 배포 스냅샷)을 불러오지 못해 변경 요약을 표시할 수 없습니다: {baseline.message}
+              <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-[13px] text-amber-800">
+                비교 기준(최신 배포 버전)을 불러오지 못해 변경 요약을 표시할 수 없습니다: {baseline.message}
               </div>
               <pre className="bg-slate-900 text-slate-200 p-4 rounded-lg text-xs font-mono max-h-[420px] overflow-auto">
                 {draft.contentJson}
@@ -336,8 +330,8 @@ export const DraftPublishPage: React.FC<DraftPublishProps> = ({ projectKey, envT
           )}
         </div>
       ) : (
-        <div className="bg-white p-12 text-center rounded-xl border border-slate-200 text-slate-400 text-sm">
-          현재 등록된 Draft 설정이 없습니다.
+        <div className="bg-white p-12 text-center rounded-xl border border-slate-200 text-slate-500 text-sm">
+          현재 작성 중인 변경이 없습니다.
         </div>
       )}
     </div>

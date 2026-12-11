@@ -12,20 +12,20 @@ interface PolicyUsagePanelProps {
 export const PolicyUsagePanel: React.FC<PolicyUsagePanelProps> = ({ envType, usage, failed }) => (
   <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
     <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-      <h3 className="text-sm font-bold text-slate-900">서비스가 기대하는 정책</h3>
+      <h3 className="text-sm font-bold text-slate-900">연결된 서비스가 사용하는 운영 설정값</h3>
       {usage && (
-        <span className="text-[11px] font-mono text-slate-500">
-          {envType} · {usage.snapshotVersion == null ? '스냅샷 없음' : `스냅샷 v${usage.snapshotVersion}`}
+        <span className="text-xs text-slate-500">
+          {envType} · {usage.snapshotVersion == null ? '배포 버전 없음' : `배포 버전 v${usage.snapshotVersion}`}
         </span>
       )}
     </div>
-    <div className="px-6 py-3 text-xs text-slate-700 space-y-2">
+    <div className="px-6 py-3 text-[13px] text-slate-700 space-y-2">
       {failed ? (
-        <p className="text-slate-400">서비스 정책 사용 현황을 불러오지 못했습니다</p>
+        <p className="text-slate-500">연결된 서비스의 운영 설정값 사용 현황을 불러오지 못했습니다</p>
       ) : !usage ? (
-        <p className="text-slate-400">불러오는 중...</p>
+        <p className="text-slate-500">불러오는 중...</p>
       ) : usage.clients.length === 0 ? (
-        <p className="text-slate-400">최근 5분 내 하트비트를 보낸 서비스가 없습니다</p>
+        <p className="text-slate-500">최근 5분 안에 연결 신호를 보낸 서비스가 없습니다</p>
       ) : (
         usage.clients.map((c) => {
           const state = clientPolicyState(c);
@@ -36,18 +36,18 @@ export const PolicyUsagePanel: React.FC<PolicyUsagePanelProps> = ({ envType, usa
                 <span className="text-emerald-700">정상 (선언 {c.declaredKeys.length})</span>
               )}
               {state === 'UNKNOWN' && (
-                <span className="text-slate-400">알 수 없음 (구 SDK 또는 보고 없음)</span>
+                <span className="text-slate-500">확인 불가 (구버전 연동이거나 보고 없음)</span>
               )}
               {state === 'ISSUES' && (
                 <>
                   {c.missingKeys.length > 0 && (
                     <span className="text-amber-700">
-                      ⚠ 다람에 없음 {c.missingKeys.length}: <span className="font-mono">{c.missingKeys.join(', ')}</span>
+                      ⚠ 다람에 없는 설정값 {c.missingKeys.length}: <span className="font-mono">{c.missingKeys.join(', ')}</span>
                     </span>
                   )}
                   {c.fallbackKeys.length > 0 && (
                     <span className="text-amber-700">
-                      ⚠ 값 오류로 기본값 {c.fallbackKeys.length}: <span className="font-mono">{c.fallbackKeys.join(', ')}</span>
+                      ⚠ 값 오류로 기본값 사용 {c.fallbackKeys.length}: <span className="font-mono">{c.fallbackKeys.join(', ')}</span>
                     </span>
                   )}
                 </>

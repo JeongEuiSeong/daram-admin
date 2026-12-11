@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { EnvironmentType, SnapshotEntity } from '../types';
 import { fetchSnapshots, rollbackSnapshot } from '../api/client';
-import { RotateCcw, CheckCircle2, History, AlertCircle, ShieldAlert } from 'lucide-react';
+import { RotateCcw, CheckCircle2, AlertCircle, ShieldAlert } from 'lucide-react';
+import { Button } from '../components/Button';
+import { navLabel } from '../navigation';
 
 interface SnapshotsProps {
   projectKey: string;
@@ -27,7 +29,7 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, c
   }, [projectKey, envType]);
 
   const handleRollback = async (targetVersion: number) => {
-    if (!window.confirm(`정말로 v${targetVersion} 스냅샷으로 롤백하시겠습니까? (새 최신 버전으로 안전하게 재발행됩니다)`)) {
+    if (!window.confirm(`정말로 v${targetVersion} 배포 버전으로 되돌리시겠습니까? (새 최신 버전으로 안전하게 다시 배포됩니다)`)) {
       return;
     }
     setMsg(null);
@@ -35,7 +37,7 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, c
       const snap = await rollbackSnapshot(projectKey, envType, targetVersion);
       setMsg({
         type: 'success',
-        text: `과거 v${targetVersion} 설정이 신규 스냅샷 v${snap.version}으로 롤백 배포되었습니다!`,
+        text: `과거 v${targetVersion} 설정이 새 배포 버전 v${snap.version}으로 되돌려 배포되었습니다.`,
       });
       loadSnapshots();
     } catch (e: any) {
@@ -47,15 +49,15 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, c
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">배포 스냅샷 버전 이력 & 롤백 (Rollback)</h2>
+          <h2 className="text-xl font-bold text-slate-900">{navLabel('snapshots')}</h2>
           <p className="text-sm text-slate-500">
-            모든 배포된 스냅샷은 불변(Immutable)으로 보관되며, 필요 시 과거 특정 버전으로 1-Click 원자적 롤백할 수 있습니다.
+            배포된 버전은 수정 없이 보관되며, 필요하면 과거 버전으로 되돌릴 수 있습니다.
           </p>
         </div>
         {!canWrite && (
-          <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm">
+          <span className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[13px] font-semibold flex items-center gap-1.5 shadow-sm">
             <ShieldAlert size={14} className="text-amber-600" />
-            읽기 전용 모드 (롤백 권한 없음)
+            읽기 전용 (되돌리기 권한 없음)
           </span>
         )}
       </div>
@@ -72,14 +74,14 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, c
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-semibold">
+        <table className="w-full text-left text-[13px]">
+          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
             <tr>
               <th className="px-6 py-3.5">버전</th>
-              <th className="px-6 py-3.5">스냅샷 식별자</th>
+              <th className="px-6 py-3.5">배포 버전 ID</th>
               <th className="px-6 py-3.5">배포 작업자</th>
               <th className="px-6 py-3.5">배포 일시</th>
-              <th className="px-6 py-3.5">무결성 해시 (SHA-256)</th>
+              <th className="px-6 py-3.5">검증값</th>
               <th className="px-6 py-3.5 text-right">작업</th>
             </tr>
           </thead>
@@ -92,8 +94,8 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, c
                     <span className="flex items-center gap-2">
                       v{snap.version}
                       {isCurrent && (
-                        <span className="bg-indigo-600 text-white font-mono text-[10px] px-2 py-0.5 rounded-full font-semibold">
-                          CURRENT ACTIVE
+                        <span className="bg-indigo-600 text-white text-[11px] px-2 py-0.5 rounded-full font-semibold">
+                          현재 적용 중
                         </span>
                       )}
                     </span>
@@ -101,16 +103,17 @@ export const SnapshotsPage: React.FC<SnapshotsProps> = ({ projectKey, envType, c
                   <td className="px-6 py-4 font-mono font-medium text-slate-600">{snap.snapshotId}</td>
                   <td className="px-6 py-4 font-medium text-slate-800">{snap.publishedBy}</td>
                   <td className="px-6 py-4 text-slate-500">{new Date(snap.publishedAt).toLocaleString()}</td>
-                  <td className="px-6 py-4 font-mono text-slate-400 truncate max-w-[180px]">{snap.snapshotHash}</td>
+                  <td className="px-6 py-4 font-mono text-slate-500" title={snap.snapshotHash}>{snap.snapshotHash.slice(0, 12)}</td>
                   <td className="px-6 py-4 text-right">
                     {!isCurrent && canWrite && (
-                      <button
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        icon={<RotateCcw size={13} />}
                         onClick={() => handleRollback(snap.version)}
-                        className="px-3 py-1.5 rounded-md border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                       >
-                        <RotateCcw size={13} />
-                        이 버전으로 롤백
-                      </button>
+                        이 버전으로 되돌리기
+                      </Button>
                     )}
                   </td>
                 </tr>

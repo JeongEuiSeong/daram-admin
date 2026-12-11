@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, Clock, RefreshCw } from 'lucide-react';
+import { Clock, RefreshCw } from 'lucide-react';
+import { Button } from './Button';
 
 interface SessionTimeoutModalProps {
   onExtendSession: () => void;
@@ -74,32 +75,30 @@ export const SessionTimeoutModal: React.FC<SessionTimeoutModalProps> = ({ onExte
           <Clock size={30} />
         </div>
 
-        <h3 className="text-base font-bold text-slate-900">로그인 세션 만료 예정 안내</h3>
-        <p className="text-xs text-slate-500 mt-1">
-          금융권 보안 규정에 따라 15분 동안 조작이 없어 보안을 위해 자동 로그아웃됩니다.
+        <h3 className="text-base font-bold text-slate-900">곧 자동 로그아웃됩니다</h3>
+        <p className="text-sm text-slate-500 mt-1">
+          15분 동안 조작이 없어 보안을 위해 자동으로 로그아웃됩니다.
         </p>
 
         <div className="my-5 p-4 bg-slate-50 rounded-xl border border-slate-200">
-          <span className="text-xs text-slate-400 font-medium">자동 로그아웃까지 남은 시간</span>
+          <span className="text-sm text-slate-500 font-medium">자동 로그아웃까지 남은 시간</span>
           <div className="text-2xl font-mono font-black text-rose-600 mt-1">
             {timeFormatted}
           </div>
         </div>
 
         <div className="flex gap-2">
-          <button
-            onClick={onLogout}
-            className="w-1/3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
-          >
+          <Button variant="secondary" onClick={onLogout} className="w-1/3 justify-center">
             지금 로그아웃
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="primary"
+            icon={<RefreshCw size={14} />}
             onClick={handleExtend}
-            className="w-2/3 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-indigo-600/30"
+            className="w-2/3 justify-center"
           >
-            <RefreshCw size={14} />
-            세션 연장하기 (15분)
-          </button>
+            로그인 시간 연장 (15분)
+          </Button>
         </div>
       </div>
     </div>

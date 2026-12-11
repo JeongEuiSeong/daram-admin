@@ -24,7 +24,7 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between shrink-0 shadow-sm">
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-2 text-sm text-slate-500">
-          <Globe size={16} className="text-slate-400" />
+          <Globe size={16} className="text-slate-500" />
           <span className="font-semibold text-slate-700">프로젝트:</span>
         </div>
         <select
@@ -42,7 +42,7 @@ export const Header: React.FC<HeaderProps> = ({
         {role && (
           <span
             title="선택한 프로젝트에서의 내 역할"
-            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+            className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
               role === 'SUPER_ADMIN'
                 ? 'bg-purple-50 text-purple-700 border-purple-200'
                 : role === 'OPERATOR'
@@ -76,7 +76,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 key={env}
                 onClick={() => onSelectEnv(env)}
-                className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${badgeColor}`}
+                className={`px-3 py-1 rounded-md text-[13px] font-bold transition-all ${badgeColor}`}
               >
                 {env}
               </button>

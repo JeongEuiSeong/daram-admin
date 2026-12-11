@@ -16,7 +16,7 @@ type UsageState =
   | { state: 'ready'; usage: PolicyUsageResponse }
   | { state: 'error' };
 
-/** 배포를 막지 않는 경고: 라이브 서비스가 선언했지만 Draft에 없는 정책 목록. */
+/** 배포를 막지 않는 경고: 라이브 서비스가 선언했지만 작성 중 변경에 없는 운영 설정값 목록. */
 export const PolicyRemovalWarning: React.FC<Props> = ({ projectKey, envType, publishedJson, draftJson }) => {
   const [usage, setUsage] = useState<UsageState>({ state: 'loading' });
 
@@ -33,17 +33,17 @@ export const PolicyRemovalWarning: React.FC<Props> = ({ projectKey, envType, pub
 
   if (usage.state === 'loading') return null;
   if (usage.state === 'error') {
-    return <p className="text-xs text-slate-400">서비스 정책 사용 현황을 불러오지 못했습니다</p>;
+    return <p className="text-[13px] text-slate-500">연결된 서비스의 운영 설정값 사용 현황을 불러오지 못했습니다</p>;
   }
 
   const warnings = computeDraftPolicyWarnings(usage.usage, publishedJson, draftJson);
   if (warnings.length === 0) return null;
 
   return (
-    <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800 space-y-1.5">
+    <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-[13px] text-amber-800 space-y-1.5">
       <p className="font-semibold flex items-center gap-1.5">
         <AlertTriangle size={14} className="shrink-0" />
-        이 배포 후 서비스가 기대하는 정책이 없어집니다 (배포는 가능합니다)
+        이 배포 후 연결된 서비스가 사용하는 운영 설정값이 없어집니다 (배포는 가능합니다)
       </p>
       <ul className="space-y-0.5 font-mono">
         {warnings.map((w) => (
@@ -53,7 +53,7 @@ export const PolicyRemovalWarning: React.FC<Props> = ({ projectKey, envType, pub
           </li>
         ))}
       </ul>
-      <p>삭제된 정책은 해당 서비스에서 코드 기본값으로 동작합니다.</p>
+      <p>삭제된 운영 설정값은 해당 서비스에서 코드에 정해진 기본값으로 동작합니다.</p>
     </div>
   );
 };

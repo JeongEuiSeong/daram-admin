@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Minus, Pencil, Plus } from 'lucide-react';
 import { ConfigChange, SECTION_LABELS, diffConfig, entityLabel, formatValue } from '../utils/configDiff';
 
 interface ConfigDiffViewProps {
-  /** 최신 배포 스냅샷 contentJson (배포 이력이 없으면 null) */
+  /** 최신 배포 버전 contentJson (배포 이력이 없으면 null) */
   publishedJson: string | null;
   publishedVersion?: number;
   draftJson: string;
@@ -15,7 +15,7 @@ const KIND_STYLE: Record<ConfigChange['kind'], { label: string; className: strin
   CHANGED: { label: '변경', className: 'bg-amber-50 text-amber-800 border-amber-200', icon: <Pencil size={12} /> },
 };
 
-/** 한쪽에만 있는 엔티티(시스템/API/플래그 등)는 이름을 함께 보여 준다 */
+/** 한쪽에만 있는 항목(시스템/API/플래그 등)는 이름을 함께 보여 준다 */
 const describeEntity = (change: ConfigChange) => {
   const name = entityLabel(change.kind === 'REMOVED' ? change.before : change.after);
   return name ? ` (${name})` : '';
@@ -26,7 +26,7 @@ const ChangeRow: React.FC<{ change: ConfigChange }> = ({ change }) => {
   const entity = describeEntity(change);
   const isEntity = entity !== '';
   return (
-    <li className="flex items-start gap-2 py-1.5 text-xs">
+    <li className="flex items-start gap-2 py-1.5 text-[13px]">
       <span className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${style.className}`}>
         {style.icon}
         {style.label}
@@ -81,17 +81,17 @@ export const ConfigDiffView: React.FC<ConfigDiffViewProps> = ({ publishedJson, p
   }, [draftJson]);
 
   const baseline = publishedJson
-    ? `배포된 스냅샷 v${publishedVersion ?? '?'} 대비`
-    : '배포 이력 없음 — 전체가 신규';
+    ? `배포된 v${publishedVersion ?? '?'} 대비`
+    : '배포 이력 없음 — 전체가 새 항목';
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h4 className="text-xs font-bold text-slate-700">
-          변경 사항 <span className="font-normal text-slate-400">({baseline})</span>
+        <h4 className="text-sm font-bold text-slate-700">
+          변경 사항 <span className="font-normal text-slate-500">({baseline})</span>
         </h4>
         {changes.length > 0 && (
-          <span className="text-[11px] text-slate-500">
+          <span className="text-xs text-slate-500">
             {(['ADDED', 'CHANGED', 'REMOVED'] as const)
               .map((k) => [KIND_STYLE[k].label, changes.filter((c) => c.kind === k).length] as const)
               .filter(([, n]) => n > 0)
@@ -102,19 +102,19 @@ export const ConfigDiffView: React.FC<ConfigDiffViewProps> = ({ publishedJson, p
       </div>
 
       {error ? (
-        <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-700">
+        <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-[13px] text-rose-700">
           변경 사항을 계산하지 못했습니다: {error}
         </div>
       ) : changes.length === 0 ? (
-        <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-500 text-center">
-          배포된 스냅샷과 동일합니다. 배포할 변경 사항이 없습니다.
+        <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-500 text-center">
+          현재 배포된 버전과 동일합니다. 배포할 변경 사항이 없습니다.
         </div>
       ) : (
         <div className="space-y-3">
           {[...bySection.entries()].map(([section, items]) => (
             <div key={section} className="rounded-lg border border-slate-200">
-              <div className="px-3 py-2 border-b border-slate-100 bg-slate-50 text-xs font-semibold text-slate-700 rounded-t-lg">
-                {SECTION_LABELS[section] ?? section} <span className="text-slate-400 font-normal">({items.length})</span>
+              <div className="px-3 py-2 border-b border-slate-100 bg-slate-50 text-[13px] font-semibold text-slate-700 rounded-t-lg">
+                {SECTION_LABELS[section] ?? section} <span className="text-slate-500 font-normal">({items.length})</span>
               </div>
               <ul className="px-3 py-1 divide-y divide-slate-50">
                 {items.map((c, i) => (
@@ -130,10 +130,10 @@ export const ConfigDiffView: React.FC<ConfigDiffViewProps> = ({ publishedJson, p
         <button
           type="button"
           onClick={() => setShowRaw((v) => !v)}
-          className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-700"
+          className="inline-flex items-center gap-1 text-[13px] text-slate-500 hover:text-slate-700"
         >
           {showRaw ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          원본 JSON 보기
+          변경 내용 원문(JSON) 보기
         </button>
         {showRaw && (
           <pre className="mt-2 bg-slate-900 text-slate-200 p-4 rounded-lg text-xs font-mono max-h-[420px] overflow-auto">
@@ -145,7 +145,7 @@ export const ConfigDiffView: React.FC<ConfigDiffViewProps> = ({ publishedJson, p
   );
 };
 
-/** 배포 대상 변경이 있는지 (Publish 버튼 활성화 판단용) */
+/** 배포 대상 변경이 있는지 (배포 버튼 활성화 판단용) */
 export const hasConfigChanges = (publishedJson: string | null, draftJson: string): boolean => {
   try {
     return diffConfig(publishedJson, draftJson).length > 0;
