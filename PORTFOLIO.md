@@ -80,6 +80,7 @@ flowchart TB
 | **배치 거버넌스** | **분산 배치 동적 스케줄 & 중앙 DB 락 제어** | `@DaramBatchJob`, Dynamic `CronTrigger`, Central DB Lock, Pull Command Queue | Control Plane DB를 원천(Source of Truth)으로 배치명·설명·Cron 스케줄을 무중단 동적 변경하고, 다중 워커 환경에서 중앙 DB 분산 락으로 중복 실행 방지 및 Pull 방식 수동 실행·강제 중단·감사 추적 통합 제공 |
 | **배치 거버넌스** | **배치 실행 업무 지표(Custom Metrics) 보고** | `DaramBatchContext.addMetric()`, 순서 보존 `LinkedHashMap`, Flyway V4 `metrics_json`, React Metric Chips | 성공/실패 카운트가 처리 단위(예: 252개 시군구) 기준이라 실제 수집·저장 레코드 규모를 알 수 없어, 운영자가 "252건 = 목 데이터"로 오인하는 문제를 잡이 직접 보고한 업무 지표(수신/저장 건수)를 실행 이력에 함께 노출해 해결 |
 | **배치 거버넌스** | **실행 하트비트(락 TTL 연장 + 진행률 보고) & 하트비트 기반 Worker Lost 판정** | `ThreadPoolTaskScheduler.scheduleAtFixedRate`, 본인 락 원자적 연장(`UPDATE ... WHERE owner = ?`), Flyway V5 `last_heartbeat_at` | 락 TTL(300초)이 실행 중 갱신되지 않아, 2만 건 규모 백필처럼 10분을 넘는 정상 실행이 "Worker Lost"로 오판·FAILED 처리되고 콘솔에서는 진행 여부를 알 수 없던 문제를 주기적 락 연장·진행률 보고와 "마지막 생존 신호" 기준 판정으로 해결 |
+| **배치 거버넌스** | **관리 서버 일시 장애 시 사용 기록·실행 결과 재전송 (`HttpTelemetryPublisher`, `DaramBatchClient`)** | `TransientFailures`(연결 실패·5xx·408·429 판정), `ConcurrentLinkedDeque` 앞쪽 재삽입, 상한 대기열(`telemetry-buffer-max` 10,000건, `batch.pending-report-max` 500건), 실행별 최신 상태 1건 보관 `LinkedHashMap`, `@Scheduled` 재전송 | 관리 서버가 배포·재시작 중이면 SDK가 보낸 사용 기록 묶음과 배치 실행 결과 보고가 재시도 없이 버려져 호출 기록이 비고, 실행이 콘솔에 "실행 중"으로 남았다. 일시 장애만 골라 순서를 지켜 다시 보내고, 종료 보고가 진행 중 보고에 덮이지 않게 하며, 대기열 상한과 종료 시 포기 규칙으로 메모리·종료 지연을 막는다. Kafka 도입은 검토 후 이 규모에서 득보다 실이 크다고 판단해 보류 |
 | **프로젝트 거버넌스** | **최고관리자 프로젝트 관리 & 2단계 영구 삭제** | `ProjectAdminService`, 보관(ARCHIVED, SDK 동작 불변)/복구, 주입형 `java.time.Clock`(7일 규칙 시뮬레이션), TOTP 재인증(재사용 창 차단) + 세션 단위 재인증 가드(5회 실패 시 세션 무효화 423, `REAUTH_OTP_LOCKOUT` 감사), `Propagation.REQUIRES_NEW` 감사 로그, 테이블별 일괄 삭제·행 수 집계, 4단계 삭제 위저드 UI | 프로젝트 생성·수정·보관은 최고관리자만 수행하고, 영구 삭제는 "보관 후 7일 + 최근 10분 heartbeat 없음 + RUNNING 배치 없음 + 키 정확 입력 + OTP"를 서버에서 재검사하는 단일 트랜잭션으로 처리. OTP 무차별 대입은 시도 횟수를 검증 전에 원자적으로 예약해 병렬 요청으로도 우회 불가하게 막아, 실수·탈취 세션에 의한 되돌릴 수 없는 데이터 소실을 방지 |
 | **프로젝트 거버넌스** | **프로젝트 단위 위임 멤버 관리 & 프로젝트 기반 메뉴** | `ProjectMemberService`, `/api/v1/projects/{projectKey}/members`(추가=아이디 정확 일치 POST, 변경/회수=기존 멤버 userId PUT/DELETE), 균일 404 응답, 비관적 락(`PESSIMISTIC_WRITE`) 직렬화, 단일 트랜잭션 사용자+멤버십 생성, `/auth/session` 호출마다 메뉴 재계산, 프로젝트 선택기·역할 배지·VIEWER 읽기 전용 UI | 최고관리자 한 명이 모든 계정·권한을 관리하던 병목을 프로젝트 OPERATOR에게 "자기 프로젝트 범위"로 위임하면서, 남의 프로젝트 부여·SUPER_ADMIN 계정 조작·자기 권한 변경·마지막 운영자 제거·OPERATOR 권한 부여(SUPER_ADMIN 전용)·userId 순회를 통한 사용자 열거를 서버에서 모두 차단. 감사 로그는 SUPER_ADMIN 전용 |
 | **인프라 & 배포** | **Kubernetes(k3s) ARM64 컨테이너화 & 자동 스케일링** | Maven Jib (`linux/arm64`), Private GHCR, Spring `k8s` Profile, Traefik Gateway API (`HTTPRoute`), HPA v2 | Docker 데몬 없는 불변 OCI 이미지 빌드(Jib), Non-root·리소스 제한·AppArmor 대응, DB(`node01`)와 워커 노드 분리 스케줄링, Gateway API 라우팅 및 CPU 기반 오토스케일링(HPA) 구현 |
@@ -346,6 +347,19 @@ flowchart TB
   - 워커 프로세스가 실제로 죽으면 하트비트가 멈춥니다. 그 뒤 TTL 만료와 10분 무응답이 겹치면 기존처럼 Worker Lost로 회수되고 락이 해제되어 데드락이 없습니다.
   - 하위 호환: 구버전 SDK(하트비트 없음)는 `last_heartbeat_at`이 시작 시각으로 채워져 기존 판정과 동일하게 동작합니다. `heartbeat-interval-ms <= 0`이면 기능을 끌 수 있습니다.
 
+### 3.3.4. 관리 서버 일시 장애 시 사용 기록·실행 결과 재전송
+- **존재 이유 (Problem & Why):** SDK는 사용 기록을 메모리에 모아 3초마다 HTTP로 보내고, 배치 실행 결과는 상태가 바뀔 때마다 한 번 보냅니다. 그런데 전송이 실패하면 재시도 없이 그 묶음·보고를 버렸습니다. 관리 서버는 배포·재시작·노드 디스크 부족 축출처럼 잠시 멈추는 일이 실제로 있었고, 그동안의 호출 기록이 비거나 이미 끝난 실행이 콘솔에 "실행 중"으로 남아 Worker Lost 판정을 기다려야 했습니다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **실패 분류(`TransientFailures`):** 연결 실패·시간 초과, 5xx, 408, 429만 "다시 보내면 성공할 수 있는 실패"로 보고 재전송합니다. 그 밖의 4xx(요청 오류, 401/403 인증 거부)는 다시 보내도 같으므로 버리고 로그를 남깁니다.
+  - **사용 기록:** 대기열을 `ConcurrentLinkedDeque`로 바꾸고, 일시 장애로 못 보낸 묶음은 원래 순서 그대로 **대기열 앞**에 되돌립니다. 다음 주기에 같은 순서로 다시 나갑니다.
+  - **실행 결과 보고:** 보고에는 그 시점의 전체 상태(건수·상태·시각)가 들어 있으므로, 실행마다 **최신 상태 1건만** 재전송 대기열(`LinkedHashMap`, 등록 순서 유지)에 둡니다. 배치 동기화 주기(5초)마다 순서대로 다시 보내고, 한 건이라도 일시 장애면 그 주기를 멈춰 뒤 건이 앞질러 가지 않게 합니다. 종료 보고(COMPLETED/FAILED 등)는 뒤이어 온 진행 중 보고로 덮어쓰지 않습니다.
+  - **대안 검토(ADR):** Kafka 전송(아웃박스 + 소비자 그룹)을 설계까지 했으나, 브로커 운영·서명 검증·중복 제거·DLT 처리 부담이 관리 서버 1대·클라이언트 2개 규모의 이득보다 커서 보류했습니다(`docs/superpowers/specs/2026-12-15-kafka-transport-design.md`).
+- **적용 기술 (Tech Stack):** Spring `RestClient` 예외 계층(`ResourceAccessException`, `RestClientResponseException`), `ConcurrentLinkedDeque` + `AtomicInteger` 건수, `@Scheduled`, `@PreDestroy`.
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - **메모리 상한:** 사용 기록은 `daram.sdk.telemetry-buffer-max`(기본 10,000건)를 넘으면 가장 오래된 것부터 버리고 버린 건수를 1분에 한 번 경고합니다. 실행 보고는 `daram.sdk.batch.pending-report-max`(기본 500건)를 넘으면 진행 중 보고부터 버리고 종료 보고는 최대한 남깁니다.
+  - **종료 지연 방지:** 종료 시 남은 기록·보고를 보내되, 서버가 응답하지 않으면 첫 일시 장애에서 포기하고 보내지 못한 건수를 경고로 남깁니다(재삽입 때문에 무한 루프가 되지 않음).
+  - **한계:** 대기열은 메모리에 있으므로, 관리 서버가 멈춘 사이 클라이언트 프로세스까지 강제 종료되면 그동안의 기록은 잃습니다. 서버 쪽 Worker Lost 판정과 하트비트 자가 복구가 실행 상태의 최종 안전망입니다.
+
 ### 3.4. Kubernetes(k3s) 기반 무중단 컨테이너 배포 및 트래픽·오토스케일링 아키텍처
 
 #### 1) Docker-less OCI 이미지 빌드 및 환경 프로파일 분리
@@ -398,7 +412,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **318개** 테스트 **100% Pass**, 실패·오류·스킵 0 (`./mvnw install` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 215개, `daram-sdk-spring-boot-starter` 96개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **329개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 215개, `daram-sdk-spring-boot-starter` 107개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -435,6 +449,7 @@ flowchart TB
   18. `ConfigBoundaryVerifierTest` / `DaramPolicyTest` / `SystemPolicyClientTest` / `PolicyReconcilerTest` (설정 경계): 배포 환경에서만 검증, 패키지 yml 리터럴·미설정 `${X:default}` 위반 판정과 환경 변수·시스템 속성·외부 파일 허용, WARN/STRICT/OFF 모드(STRICT 기동 실패), 로그에 값 비노출, 정책 타입·범위 위반 시 코드 폴백 + 버전당 WARN 1회, 카탈로그 충돌 선언 기동 실패, 스냅샷 currentValue→defaultValue→폴백 해석·버전별 캐시, 기동 요약 로그와 누락(WARN)·복구(INFO) 알림, 자동 구성에서 첫 스냅샷 동기화 뒤 요약 출력(요약 전 갱신은 무로그), 대조기 비실패, deprecated `getJson` 파싱 실패 로그에 값 조각 비노출
   19. `HeartbeatPayloadTest` / `PolicyKeyListCodecTest` / `HeartbeatPolicyReportTest` / `PolicyUsageControllerTest` (정책 사용 현황 콘솔): 하트비트 보고의 null(보고 실패)·빈 목록(선언 없음) 구분과 `fallback = usingFallback − missing`, 목록 정규화(공백 제거·중복 제거·정렬·128자 초과 제거·500개 상한)와 개수만 남기는 WARN, null 보고의 컬럼 NULL 덮어쓰기, 비정상 보고에도 하트비트 항상 200, policy-usage의 VIEWER+ 읽기·비멤버 403·없는 프로젝트 404·`envType` 누락 400, 5분 생존 기준과 서비스별 합집합·`(이름 없음)` 묶음, 최신 스냅샷 대비 누락 계산·손상 스냅샷 시 빈 누락, 값 비노출
   20. `MenuRenameMigrationTest` (콘솔 메뉴 이름 변경): Flyway V10 적용 후 13개 메뉴의 이름이 새 이름으로 바뀌었는지만 검증(`menu_code`·권한 행 불변은 이름 컬럼만 UPDATE하는 마이그레이션 설계에 의존하며 단언 대상은 아님). UI는 `npm run build`(tsc + vite) 통과
+  21. `HttpTelemetryPublisherTest` / `DaramBatchClientReportRetryTest` (일시 장애 재전송): 503·연결 실패 시 사용 기록 묶음 보관 후 원래 순서대로 전달, 400 시 폐기(무한 재시도 없음), 상한 초과 시 가장 오래된 기록 폐기, 서버 무응답 시 종료 플러시가 5초 안에 끝남, 실행 보고는 실행별 최신 상태 1건만 재전송, 대기 중 종료 보고를 뒤의 진행 중 보고가 덮지 않음, 새 보고 성공 시 이전 대기 건 정리, 상한 초과 시 진행 중 보고부터 폐기, 재전송 중 일시 장애면 그 주기 중단
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.

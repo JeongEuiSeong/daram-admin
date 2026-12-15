@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,6 +28,7 @@ class HttpTelemetryPublisherTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final List<Integer> batchSizes = new CopyOnWriteArrayList<>();
     private final List<String> receivedIds = new CopyOnWriteArrayList<>();
+    private final AtomicInteger responseStatus = new AtomicInteger(200);
     private HttpServer server;
 
     @BeforeEach
@@ -34,9 +36,12 @@ class HttpTelemetryPublisherTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/v1/telemetry/ingest", ex -> {
             JsonNode body = mapper.readTree(ex.getRequestBody());
-            batchSizes.add(body.size());
-            body.forEach(n -> receivedIds.add(n.get("correlationId").asText()));
-            ex.sendResponseHeaders(200, -1);
+            int status = responseStatus.get();
+            if (status == 200) {
+                batchSizes.add(body.size());
+                body.forEach(n -> receivedIds.add(n.get("correlationId").asText()));
+            }
+            ex.sendResponseHeaders(status, -1);
             ex.close();
         });
         server.start();
@@ -48,8 +53,13 @@ class HttpTelemetryPublisherTest {
     }
 
     private HttpTelemetryPublisher publisher(int batchSize) throws IOException {
+        return publisher(batchSize, 10_000, "http://127.0.0.1:" + server.getAddress().getPort());
+    }
+
+    private HttpTelemetryPublisher publisher(int batchSize, int bufferMax, String url) throws IOException {
         DaramSdkProperties p = new DaramSdkProperties();
-        p.setManagementUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        p.setTelemetryBufferMax(bufferMax);
+        p.setManagementUrl(url);
         p.setEnvType(EnvironmentType.DEV);
         p.setLocalCacheDir(Files.createTempDirectory("daram-telemetry-test").toString());
         p.setTelemetryBatchSize(batchSize);
@@ -94,5 +104,66 @@ class HttpTelemetryPublisherTest {
         assertTimeoutPreemptively(Duration.ofSeconds(5), publisher::flushAndShutdown);
 
         assertThat(receivedIds).containsExactlyElementsOf(ids);
+    }
+
+    @Test
+    void serverErrorKeepsBatchAndDeliversItInOrderLater() throws IOException {
+        HttpTelemetryPublisher publisher = publisher(2);
+        List<String> ids = publishAll(publisher, 3);
+
+        responseStatus.set(503);
+        publisher.scheduledFlush();
+        assertThat(receivedIds).isEmpty();
+        assertThat(publisher.bufferedCount()).isEqualTo(3);
+
+        responseStatus.set(200);
+        publisher.scheduledFlush();
+        publisher.scheduledFlush();
+        assertThat(receivedIds).containsExactlyElementsOf(ids);
+        assertThat(publisher.bufferedCount()).isZero();
+    }
+
+    @Test
+    void connectionFailureKeepsRecords() throws IOException {
+        int port = server.getAddress().getPort();
+        server.stop(0);
+        HttpTelemetryPublisher publisher = publisher(50, 10_000, "http://127.0.0.1:" + port);
+        publishAll(publisher, 3);
+
+        publisher.scheduledFlush();
+
+        assertThat(publisher.bufferedCount()).isEqualTo(3);
+    }
+
+    @Test
+    void badRequestDropsBatchInsteadOfRetryingForever() throws IOException {
+        HttpTelemetryPublisher publisher = publisher(50);
+        publishAll(publisher, 3);
+
+        responseStatus.set(400);
+        publisher.scheduledFlush();
+
+        assertThat(publisher.bufferedCount()).isZero();
+    }
+
+    @Test
+    void fullBufferDropsOldestRecords() throws IOException {
+        HttpTelemetryPublisher publisher = publisher(50, 3, "http://127.0.0.1:" + server.getAddress().getPort());
+        publishAll(publisher, 5);
+
+        assertThat(publisher.bufferedCount()).isEqualTo(3);
+        publisher.scheduledFlush();
+        assertThat(receivedIds).containsExactly("corr-2", "corr-3", "corr-4");
+    }
+
+    @Test
+    void shutdownGivesUpWhenServerStaysUnavailable() throws IOException {
+        HttpTelemetryPublisher publisher = publisher(2);
+        publishAll(publisher, 5);
+        responseStatus.set(503);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), publisher::flushAndShutdown);
+
+        assertThat(receivedIds).isEmpty();
     }
 }
