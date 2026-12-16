@@ -131,6 +131,64 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("로그인 2단계: 1단계(비밀번호)를 거치지 않으면 OTP가 맞아도 거부하고 실패 횟수도 건드리지 않는다")
+    void loginStep2WithoutPasswordStepRejected() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+
+        assertThatThrownBy(() -> authService.verifyOtpAndCompleteLogin(
+                new AuthDto.TotpVerifyRequest("admin", currentOtp("admin")), request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("비밀번호");
+
+        assertThat(request.getSession(false)).isNull();
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getFailedLoginAttempts()).isZero();
+    }
+
+    @Test
+    @DisplayName("로그인 2단계: 1단계를 통과한 계정과 다른 계정으로는 로그인할 수 없다")
+    void loginStep2WithDifferentUserRejected() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        authService.loginStep1(new AuthDto.LoginRequest("viewer1", "Viewer2026!#"), request);
+
+        assertThatThrownBy(() -> authService.verifyOtpAndCompleteLogin(
+                new AuthDto.TotpVerifyRequest("admin", currentOtp("admin")), request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("비밀번호");
+
+        assertThat(request.getSession().getAttribute(AuthService.SESSION_USER_KEY)).isNull();
+    }
+
+    @Test
+    @DisplayName("로그인 2단계: 한 번 쓴 1단계 통과 기록으로 다시 로그인할 수 없다")
+    void loginStep2CannotReusePasswordStep() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        authService.loginStep1(new AuthDto.LoginRequest("admin", "DaramMaster2026!#"), request);
+        authService.verifyOtpAndCompleteLogin(new AuthDto.TotpVerifyRequest("admin", currentOtp("admin")), request);
+
+        assertThatThrownBy(() -> authService.verifyOtpAndCompleteLogin(
+                new AuthDto.TotpVerifyRequest("admin", currentOtp("admin")), request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("비밀번호");
+    }
+
+    @Test
+    @DisplayName("로그인 성공 시 세션 ID를 새로 발급한다 (세션 고정 방지)")
+    void loginSuccessChangesSessionId() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        authService.loginStep1(new AuthDto.LoginRequest("admin", "DaramMaster2026!#"), request);
+        String before = request.getSession().getId();
+
+        authService.verifyOtpAndCompleteLogin(new AuthDto.TotpVerifyRequest("admin", currentOtp("admin")), request);
+
+        assertThat(request.getSession().getId()).isNotEqualTo(before);
+    }
+
+    private String currentOtp(String username) {
+        String secret = userRepository.findByUsername(username).orElseThrow().getOtpSecret();
+        return String.format("%06d", TotpUtil.generateCurrentCode(secret));
+    }
+
+    @Test
     @DisplayName("최고 관리자의 잠금 해제 (Unlock): LOCKED 계정을 ACTIVE로 복구")
     void unlockLockedUserBySuperAdmin() {
         UserEntity lockedUser = userRepository.findByUsername("locked_user").orElseThrow();

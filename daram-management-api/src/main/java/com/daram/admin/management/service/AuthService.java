@@ -140,6 +140,13 @@ public class AuthService {
         String clientIp = extractClientIp(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
 
+        // 같은 세션에서 이 계정의 비밀번호(1단계)를 통과했는지 확인한다. 아니면 OTP 는 보지 않고 실패 횟수도 올리지 않는다.
+        HttpSession preAuthSession = httpRequest.getSession(false);
+        Object preAuthUsername = preAuthSession != null ? preAuthSession.getAttribute(SESSION_PRE_AUTH_USERNAME) : null;
+        if (preAuthUsername == null || !preAuthUsername.equals(username)) {
+            throw new IllegalArgumentException("비밀번호 확인이 필요합니다. 처음부터 다시 로그인하세요.");
+        }
+
         UserEntity user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
 
@@ -174,8 +181,9 @@ public class AuthService {
         user.setLastLoginAt(Instant.now());
         userRepository.save(user);
 
-        // 정식 세션 생성 (15분 타임아웃)
-        HttpSession session = httpRequest.getSession(true);
+        // 정식 세션 생성 (15분 타임아웃). 로그인 전 세션 ID 를 그대로 쓰지 않도록 새로 발급한다(세션 고정 방지).
+        httpRequest.changeSessionId();
+        HttpSession session = httpRequest.getSession();
         session.removeAttribute(SESSION_PRE_AUTH_USERNAME);
         session.setMaxInactiveInterval(15 * 60); // 15분 세션 유휴 타임아웃
 
