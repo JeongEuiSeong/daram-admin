@@ -29,10 +29,9 @@ spring:
     locations: classpath:db/migration
 
 daram:
-  secret:
-    master-key: "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=" # Base64 32 bytes for dev
+  # 시크릿 암호화 마스터키(daram.secret.master-key)는 기본값이 없다. 없으면 기동이 실패한다.
+  # 운영: 환경변수 DARAM_SECRET_MASTER_KEY, 로컬: local 프로필(application-local.yml)
   security:
-    jwt-secret: "dGFyZ2V0LXN1cGVyLXNlY3JldC1qd3Qta2V5LTEyMzQ1Njc4OTAxMjM0NTY3ODkwMQ=="
     cors:
       # 자격증명 허용 CORS 화이트리스트(정확한 origin, 와일드카드 불가). 로컬 Vite 개발 서버만 기본 허용.
       allowed-origins: http://localhost:3000

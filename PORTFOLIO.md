@@ -128,6 +128,7 @@ flowchart TB
 - **설계 및 해결 방식:**
   - RFC 6238 시간 기반 일회용 패스워드(TOTP) 알고리즘 직접 구현 (HmacSHA1, Base32 Secret Key).
   - 30초 단위 타임스텝 검증 및 모바일 기기와 서버 간 시간 오차(±1 슬롯) 보정 로직 적용.
+  - OTP 단계는 같은 세션에서 같은 계정의 비밀번호 단계를 통과한 경우에만 진행하고, 로그인 성공 시 세션 ID를 새로 발급해 세션 고정을 막음.
 
 #### 2) 계정 잠금 및 휴면 계정 거버넌스
 - **존재 이유:** 무차별 비밀번호 대입 공격 방어 및 미사용 퇴사자/방치 계정을 통한 내부 침해 방지.
@@ -367,7 +368,7 @@ flowchart TB
   - 로컬 개발(H2 파일 DB)과 클러스터 운영(PostgreSQL 17) 환경의 불일치를 제거하고, 로컬 Docker 데몬 없이도 재현 가능한 `linux/arm64` OCI 컨테이너 이미지를 Private GHCR에 안전하게 배포해야 합니다.
 - **설계 및 해결 방식 (Architecture & How):**
   - **Maven Jib (`jib-maven-plugin`):** `eclipse-temurin:17-jre-jammy` (`linux/arm64`) 베이스 위에 의존성/리소스/클래스 레이어를 분리 패키징하고 Non-root UID(`1000:1000`)로 실행되도록 구성했습니다.
-  - **프로파일 분리 (`application-k8s.yml`):** `SPRING_PROFILES_ACTIVE=k8s` 활성화 시 클러스터 내부 PostgreSQL 전용 데이터베이스(`postgres.lab:5432/daram_admin`, 최소 권한 계정 `daram_user`)로 전환되며, 민감정보(`SPRING_DATASOURCE_*`, `DARAM_SECRET_MASTER_KEY`, `DARAM_SECURITY_JWT_SECRET`)와 GHCR 인증(`imagePullSecrets: ghcr-secret`)은 Kubernetes Secret으로 주입합니다.
+  - **프로파일 분리 (`application-k8s.yml`):** `SPRING_PROFILES_ACTIVE=k8s` 활성화 시 클러스터 내부 PostgreSQL 전용 데이터베이스(`postgres.lab:5432/daram_admin`, 최소 권한 계정 `daram_user`)로 전환되며, 민감정보(`SPRING_DATASOURCE_*`, `DARAM_SECRET_MASTER_KEY`)와 GHCR 인증(`imagePullSecrets: ghcr-secret`)은 Kubernetes Secret으로 주입합니다. 마스터키는 기본값이 없어 주입하지 않으면 기동이 실패하고, 샘플 계정·개발용 키는 `local` 프로필에서만 켜집니다.
 - **적용 기술 및 라이브러리 (Tech Stack):**
   - `jib-maven-plugin` 3.5.2, Private GHCR, Spring Boot `k8s` Profile, Kubernetes `Deployment` / `ClusterIP Service` / `Secret`, Traefik Gateway API (`HelmChartConfig`, `HTTPRoute`), `HorizontalPodAutoscaler` (`autoscaling/v2`).
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
@@ -412,7 +413,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **329개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 215개, `daram-sdk-spring-boot-starter` 107개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **337개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 223개, `daram-sdk-spring-boot-starter` 107개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:

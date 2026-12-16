@@ -71,14 +71,14 @@
 
 ### 4.1 백엔드 전체 빌드 및 테스트
 ```bash
-./mvnw clean test   # 4개 모듈 총 220개 테스트 (common 6, management-api 181, sdk-starter 32, test-agent 1)
+./mvnw clean test   # 4개 모듈 총 337개 테스트 (common 6, management-api 223, sdk-starter 107, test-agent 1)
 ```
 
 ### 4.2 Management API 서버 실행 (포트: 8080)
 ```bash
 ./mvnw -pl daram-management-api spring-boot:run
 ```
-> 기동 시 `DataInitializer`에 의해 기본 프로젝트(`sample-service`), DEV 스냅샷, 관리자 계정(`admin`, `operator1`, `approver1`)이 자동 세팅됩니다.
+> `spring-boot:run`은 `local` 프로필로 실행됩니다(`java -jar`로 띄울 때는 `-Dspring.profiles.active=local` 지정). 이 프로필에서만 `DataInitializer`가 동작해 기본 프로젝트(`sample-service`), DEV 스냅샷, 관리자 계정(`admin`, `operator1`, `approver1`)이 자동 세팅됩니다.
 
 ### 4.3 Test Agent 실행 (포트: 8089)
 ```bash

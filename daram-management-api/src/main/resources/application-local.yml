@@ -1,0 +1,6 @@
+# 로컬 개발 전용. 값이 공개되어 있으므로 운영에서 이 프로필을 켜지 않는다.
+daram:
+  secret:
+    master-key: "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=" # Base64 32 bytes
+  seed:
+    enabled: true # 샘플 프로젝트와 계정 생성 (DataInitializer)
