@@ -19,6 +19,7 @@ import com.daram.admin.management.service.PublishService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
@@ -27,7 +28,12 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 로컬 개발용 샘플 데이터. 계정 비밀번호와 OTP 시크릿이 공개 저장소에 있으므로 운영에서 켜면 안 된다.
+ * daram.seed.enabled=true 일 때만 동작하며 local 프로필에서만 켜 둔다.
+ */
 @Component
+@ConditionalOnProperty(name = "daram.seed.enabled", havingValue = "true")
 @RequiredArgsConstructor
 @Slf4j
 public class DataInitializer implements CommandLineRunner {

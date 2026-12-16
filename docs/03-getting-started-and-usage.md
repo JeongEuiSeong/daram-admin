@@ -31,8 +31,9 @@ npm run build --prefix daram-admin-ui
 
 ### 1) Management API (`:8080`) 기동
 ```bash
-java -Dserver.port=8080 -jar daram-management-api/target/daram-management-api-1.0.0-SNAPSHOT.jar
+java -Dserver.port=8080 -Dspring.profiles.active=local -jar daram-management-api/target/daram-management-api-1.0.0-SNAPSHOT.jar
 ```
+- `local` 프로필이 개발용 마스터키와 샘플 데이터를 켭니다. 프로필 없이 실행하면 마스터키가 없어 기동이 실패합니다.
 - 기동 시 Flyway `V1` ~ `V10`이 자동 적용되며 `./data/daramdb.mv.db`에 영구 저장됩니다.
 - 헬스체크: `curl http://localhost:8080/actuator/health` $\rightarrow$ `{"status":"UP"}`
 
@@ -55,6 +56,9 @@ npm run dev --prefix daram-admin-ui
 ## 4. 시드(초기) 계정 및 Google OTP 로그인 방법
 
 > 일반 사용자의 권한은 프로젝트별 역할(`OPERATOR`/`VIEWER`)이며, 사용자 관리는 `OPERATOR`가 자기 프로젝트 범위에서 아이디 정확 일치로 멤버를 추가·변경·회수합니다. 프로젝트 생성·보관·영구 삭제는 `admin`(`SUPER_ADMIN`) 전용 "프로젝트 관리" 화면에서 수행합니다.
+
+> [!WARNING]
+> 아래 계정은 공개된 값이므로 로컬에서만 씁니다. `daram.seed.enabled=true`(`local` 프로필)일 때만 생성됩니다.
 
 초기 DB 생성 시 [DataInitializer.java](file:///Users/jes/workspace/daram-admin/daram-management-api/src/main/java/com/daram/admin/management/security/DataInitializer.java#L46-L52)가 아래 5개 계정을 등록합니다:
 
