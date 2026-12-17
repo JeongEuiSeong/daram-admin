@@ -19,7 +19,7 @@
 flowchart TB
     subgraph ControlPlane ["Control Plane (관리/통제 평면: :8080, :3000)"]
         AdminUI["daram-admin-ui (:3000)<br/>React 18 + Vite + TypeScript"]
-        MgmtAPI["daram-management-api (:8080)<br/>Spring Boot 3.3 + Flyway + Security"]
+        MgmtAPI["daram-management-api (:8080)<br/>Spring Boot 3.5 + Flyway + Security"]
         DBA[(DB A: Management DB<br/>설정 스냅샷, 시크릿, RBAC, 감사로그,<br/>배치 마스터, 명령 큐, 중앙 DB 락)]
         AdminUI -->|"HttpOnly Session Cookie (/api)"| MgmtAPI --> DBA
     end

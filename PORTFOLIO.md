@@ -383,7 +383,7 @@ flowchart TB
 | 구분 | 기술 스택 | 선정 이유 |
 | :--- | :--- | :--- |
 | **Language & Runtime** | Java 21 LTS | 가상 스레드(Virtual Thread) 호환성 및 최신 언어 스펙(Record, Pattern Matching, Switch) 활용 |
-| **Backend Framework** | Spring Boot 3.3.x, Spring Framework 6 | 최신 엔터프라이즈 표준 프레임워크 및 AOP, Tx 모듈 활용 |
+| **Backend Framework** | Spring Boot 3.5.16, Spring Framework 6.2 | 최신 엔터프라이즈 표준 프레임워크 및 AOP, Tx 모듈 활용. Boot가 관리하는 Tomcat·Jackson·PostgreSQL 드라이버는 보안 패치가 나온 버전으로 따로 고정 |
 | **SDK Architecture** | Spring Boot Starter (`@AutoConfiguration`) | 비즈니스 서비스에 `@EnableDaramSdk` 또는 스타터 의존성만 추가하면 모든 기능이 자동 빈 등록되도록 설계 |
 | **Database** | H2 (File-based: PostgreSQL Mode) | 외부 DB 설치 없이 즉시 구동 가능하며, 프로세스 종료 후에도 데이터가 영구 보존되는 파일 모드 채택 |
 | **Database Access** | Spring Data JDBC / JdbcTemplate | JPA 영속성 컨텍스트 오버헤드 없이 명확하고 예측 가능한 쿼리 수행 및 아웃박스 트랜잭션 원자성 보장 |

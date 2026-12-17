@@ -18,7 +18,7 @@
 |  - 호출 기록 / 연동 테스트 / 작업 기록                           |
 +-------------------------------+--------------------------------+
                                 |
-                         Management API (Spring Boot 3.3 / Java 17)
+                         Management API (Spring Boot 3.5 / Java 17)
                                 |
                +----------------+----------------+
                | (Transactional Outbox)         | (REST / mTLS)
@@ -47,9 +47,9 @@
 | 모듈 | 역할 | 주요 기술 |
 |---|---|---|
 | **`daram-common`** | 공통 도메인 모델, 불변 스냅샷(v1.0), DTO, AES-GCM-256 암호화, 해시, 민감정보 마스킹 유틸 | Java 17, Jackson, Lombok |
-| **`daram-management-api`** | 관리 플랫폼 백엔드 (계층 상속 머징 엔진, 정적 검증, 승인 워크플로, Outbox 이벤트, 시크릿 암호화, RBAC, 감사) | Spring Boot 3.3, JPA, Flyway, H2 / PostgreSQL, Security |
+| **`daram-management-api`** | 관리 플랫폼 백엔드 (계층 상속 머징 엔진, 정적 검증, 승인 워크플로, Outbox 이벤트, 시크릿 암호화, RBAC, 감사) | Spring Boot 3.5, JPA, Flyway, H2 / PostgreSQL, Security |
 | **`daram-sdk-spring-boot-starter`** | 클라이언트 임베디드 SDK (디스크/메모리 캐시, RestClient 래퍼, Resilience4j, Feature Flag, Telemetry 수집) | Spring Boot AutoConfiguration, Resilience4j, RestClient |
-| **`daram-test-agent`** | 폐쇄망/프로젝트 경계 전용 독립 테스트 에이전트 (DNS/TCP/TLS 사전 진단 및 API 모의 호출) | Spring Boot 3.3, Network Sockets, SSLContext |
+| **`daram-test-agent`** | 폐쇄망/프로젝트 경계 전용 독립 테스트 에이전트 (DNS/TCP/TLS 사전 진단 및 API 모의 호출) | Spring Boot 3.5, Network Sockets, SSLContext |
 | **`daram-admin-ui`** | 10대 핵심 운영 메뉴를 제공하는 현대적인 관리자 웹 콘솔 | React 18, Vite, TypeScript, Tailwind CSS, Lucide Icons |
 
 ---
