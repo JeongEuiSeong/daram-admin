@@ -36,6 +36,8 @@ class DaramRestClientFactoryTest {
 
     private HttpServer server;
     private final Map<String, String> headerByPath = new ConcurrentHashMap<>();
+    private final Map<String, String> contentTypeByPath = new ConcurrentHashMap<>();
+    private final Map<String, String> acceptByPath = new ConcurrentHashMap<>();
     private final AtomicInteger ingestCalls = new AtomicInteger();
     private volatile int ingestStatus = 200;
     private volatile int otherStatus = 200;
@@ -47,6 +49,8 @@ class DaramRestClientFactoryTest {
             String path = ex.getRequestURI().getPath();
             String h = ex.getRequestHeaders().getFirst(HEADER);
             headerByPath.put(path, h == null ? "<none>" : h);
+            contentTypeByPath.put(path, String.valueOf(ex.getRequestHeaders().getFirst("Content-Type")));
+            acceptByPath.put(path, String.valueOf(ex.getRequestHeaders().getFirst("Accept")));
             int status = 200;
             byte[] body = "{}".getBytes();
             if (path.equals("/api/v1/telemetry/ingest")) {
@@ -79,6 +83,23 @@ class DaramRestClientFactoryTest {
         p.setLocalCacheDir(Files.createTempDirectory("daram-test").toString());
         p.setClientKey(key);
         return p;
+    }
+
+    @Test
+    void sendsAndRequestsJsonEvenWhenXmlConverterIsOnClasspath() throws IOException {
+        DaramBatchClient batch = new DaramBatchClient(props(SECRET_KEY), new DaramRestClientFactory());
+
+        batch.registerHandlers("inst-1", List.of("job"));
+        batch.claimCommands("inst-1", List.of("job"));
+        batch.tryAcquireLock("lock", "inst-1", 60);
+        batch.releaseLock("lock", "inst-1");
+        batch.fetchBatchConfigs();
+
+        for (String path : List.of("register", "commands/claim", "locks/acquire", "locks/release")) {
+            assertThat(contentTypeByPath.get("/api/v1/sync/batch/" + path)).as(path).isEqualTo("application/json");
+        }
+        assertThat(acceptByPath.get("/api/v1/sync/batch/locks/acquire")).isEqualTo("application/json");
+        assertThat(acceptByPath.get("/api/v1/sync/batch/configs")).isEqualTo("application/json");
     }
 
     private static ObjectMapper mapper() {
