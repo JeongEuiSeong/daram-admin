@@ -30,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ProjectAdminControllerTest {
 
     @Autowired private MockMvc mvc;
+    @Autowired private org.springframework.web.context.WebApplicationContext context;
     @Autowired private SessionFixtures fixtures;
     @Autowired private ProjectRepository projectRepository;
 
@@ -45,6 +46,24 @@ class ProjectAdminControllerTest {
         return String.format("%06d", com.daram.admin.management.security.totp.TotpUtil.generateCurrentCode("JBSWY3DPEHPK3PXP"));
     }
 
+    /**
+     * 자동 구성과 같은 필터·커스터마이저를 쓰되 요청 기록(print)만 끈 MockMvc.
+     * 기본 MockMvc 는 요청마다 세션 속성을 읽어 기록하는데, 병렬 요청 중 다른 요청이 같은 세션을
+     * 무효화하면 그 기록 단계에서 IllegalStateException 이 나 테스트가 간헐적으로 실패한다.
+     */
+    private MockMvc mockMvcWithoutPrinting() {
+        var builder = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(context);
+        context.getBeanProvider(org.springframework.boot.test.autoconfigure.web.servlet.MockMvcBuilderCustomizer.class)
+                .orderedStream()
+                .filter(c -> !(c instanceof org.springframework.boot.test.autoconfigure.web.servlet.SpringBootMockMvcBuilderCustomizer))
+                .forEach(c -> c.customize(builder));
+        var defaults = new org.springframework.boot.test.autoconfigure.web.servlet.SpringBootMockMvcBuilderCustomizer(context);
+        defaults.setAddFilters(true);
+        defaults.setPrint(org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE);
+        defaults.customize(builder);
+        return builder.build();
+    }
+
     private void archivedLongAgo(String key) {
         projectRepository.saveAndFlush(ProjectEntity.builder().projectKey(key).name(key)
                 .status(com.daram.admin.management.domain.ProjectStatus.ARCHIVED)
@@ -53,6 +72,11 @@ class ProjectAdminControllerTest {
 
     private org.springframework.test.web.servlet.ResultActions deleteWith(
             org.springframework.mock.web.MockHttpSession s, String key, String otp) throws Exception {
+        return deleteWith(mvc, s, key, otp);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions deleteWith(
+            MockMvc mvc, org.springframework.mock.web.MockHttpSession s, String key, String otp) throws Exception {
         return mvc.perform(delete("/api/v1/admin/projects/" + key).session(s).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"confirmProjectKey\":\"" + key + "\",\"otpCode\":\"" + otp + "\"}"));
     }
@@ -85,6 +109,7 @@ class ProjectAdminControllerTest {
         try {
             var admin = fixtures.loginAs("admin");
             String otp = wrongOtp();
+            MockMvc quietMvc = mockMvcWithoutPrinting();
             int n = 20;
             var pool = java.util.concurrent.Executors.newFixedThreadPool(n);
             var start = new java.util.concurrent.CountDownLatch(1);
@@ -92,7 +117,7 @@ class ProjectAdminControllerTest {
             for (int i = 0; i < n; i++) {
                 results.add(pool.submit(() -> {
                     start.await();
-                    return deleteWith(admin, "p-conc", otp).andReturn().getResponse().getStatus();
+                    return deleteWith(quietMvc, admin, "p-conc", otp).andReturn().getResponse().getStatus();
                 }));
             }
             java.util.List<Integer> statuses = new java.util.ArrayList<>();
