@@ -74,6 +74,15 @@ public class UserEntity {
     @Column(name = "last_otp_at")
     private Instant lastOtpAt;
 
+    /** 임시 비밀번호로 로그인한 경우 다른 기능을 쓰기 전에 비밀번호를 바꿔야 한다 */
+    @Column(name = "must_change_password", nullable = false)
+    @Builder.Default
+    private Boolean mustChangePassword = false;
+
+    /** 임시 비밀번호 유효 기한 (발급 후 24시간) */
+    @Column(name = "temp_password_expires_at")
+    private Instant tempPasswordExpiresAt;
+
     @Column(name = "created_at", nullable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
