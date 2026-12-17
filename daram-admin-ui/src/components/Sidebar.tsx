@@ -17,6 +17,8 @@ interface SidebarProps {
   onSelectTab: (tab: NavTab) => void;
   currentUser: AuthSessionUser;
   onLogout: () => void;
+  /** 사용자 영역을 누르면 "내 정보" 팝업을 연다 */
+  onOpenMyAccount: () => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
 }
@@ -26,6 +28,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   currentUser,
   onLogout,
+  onOpenMyAccount,
   collapsed,
   onToggleCollapsed,
 }) => {
@@ -98,12 +101,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-3 border-t border-slate-800 bg-slate-950/60">
         {collapsed ? (
           <div className="flex flex-col items-center gap-2">
-            <div
-              title={`${currentUser.username} · ${roleLabel}`}
-              className="w-8 h-8 rounded-full bg-indigo-600/30 border border-indigo-500/40 text-indigo-400 flex items-center justify-center text-xs font-bold font-mono"
+            <button
+              type="button"
+              onClick={onOpenMyAccount}
+              title={`내 정보 · ${currentUser.username} · ${roleLabel}`}
+              aria-label="내 정보"
+              className="w-8 h-8 rounded-full bg-indigo-600/30 border border-indigo-500/40 text-indigo-400 flex items-center justify-center text-xs font-bold font-mono hover:bg-indigo-600/50 focus-visible:ring-2 ring-indigo-400"
             >
               {currentUser.username[0]?.toUpperCase()}
-            </div>
+            </button>
             <button
               onClick={onLogout}
               title="로그아웃"
@@ -116,15 +122,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ) : (
           <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={onOpenMyAccount}
+                title="내 정보"
+                className="flex items-center gap-2 min-w-0 text-left rounded-lg -m-1 p-1 hover:bg-slate-800 focus-visible:ring-2 ring-indigo-400"
+              >
                 <div className="w-7 h-7 shrink-0 rounded-full bg-indigo-600/30 border border-indigo-500/40 text-indigo-400 flex items-center justify-center text-xs font-bold font-mono">
                   {currentUser.username[0]?.toUpperCase()}
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-white font-mono truncate">{currentUser.username}</p>
-                  <p className="text-[11px] text-slate-400">{roleLabel}</p>
+                  <p className="text-[11px] text-slate-400">{roleLabel} · 내 정보</p>
                 </div>
-              </div>
+              </button>
               <button
                 onClick={onLogout}
                 title="로그아웃"

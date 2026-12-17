@@ -5,7 +5,8 @@ import {
   unlockUser,
   createUser,
   deleteUser,
-  resetUserPassword,
+  issueTemporaryPassword,
+  resetUserOtp,
   addProjectMember,
   changeProjectMemberRole,
   revokeProjectMember,
@@ -27,6 +28,8 @@ import {
   Check,
   UserCog,
   Search,
+  Smartphone,
+  Copy,
 } from 'lucide-react';
 import { Button } from '../components/Button';
 import { navLabel } from '../navigation';
@@ -78,7 +81,9 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
   // Reset password modal state
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetTargetUser, setResetTargetUser] = useState<UserSummary | null>(null);
-  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [issuedPassword, setIssuedPassword] = useState<string | null>(null);
+  const [issuing, setIssuing] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -233,27 +238,54 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
   };
 
   const handleOpenResetPassword = (user: UserSummary) => {
-    if (!canWrite) return;
+    if (!isSuper || user.username === currentUsername) return;
     setResetTargetUser(user);
-    setResetNewPassword('');
+    setIssuedPassword(null);
+    setCopied(false);
     setShowResetModal(true);
   };
 
-  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canWrite || !resetTargetUser || !resetNewPassword) return;
+  const closeResetModal = () => {
+    setShowResetModal(false);
+    setIssuedPassword(null);
+    setResetTargetUser(null);
+  };
 
+  const handleIssueTemporaryPassword = async () => {
+    if (!resetTargetUser) return;
     setActionMsg(null);
+    setIssuing(true);
     try {
-      await resetUserPassword(resetTargetUser.id, resetNewPassword);
-      setShowResetModal(false);
-      setActionMsg({
-        type: 'success',
-        text: `사용자 '${resetTargetUser.username}'의 비밀번호가 변경되었습니다.`,
-      });
+      setIssuedPassword(await issueTemporaryPassword(resetTargetUser.id));
       loadData();
     } catch (e: any) {
-      setActionMsg({ type: 'error', text: '비밀번호를 바꾸지 못했습니다: ' + e.message });
+      setActionMsg({ type: 'error', text: '임시 비밀번호를 발급하지 못했습니다: ' + e.message });
+      closeResetModal();
+    } finally {
+      setIssuing(false);
+    }
+  };
+
+  const handleCopyIssued = async () => {
+    if (!issuedPassword) return;
+    try {
+      await navigator.clipboard.writeText(issuedPassword);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const handleResetOtp = async (user: UserSummary) => {
+    if (!isSuper || user.username === currentUsername) return;
+    if (!window.confirm(`'${user.username}'의 OTP 등록을 초기화할까요?\n로그인 중이면 바로 로그아웃되고, 다음 로그인 때 QR로 다시 등록합니다.`)) return;
+    setActionMsg(null);
+    try {
+      await resetUserOtp(user.id);
+      setActionMsg({ type: 'success', text: `'${user.username}'의 OTP 등록을 초기화했습니다. 다음 로그인 때 다시 등록합니다.` });
+      loadData();
+    } catch (e: any) {
+      setActionMsg({ type: 'error', text: 'OTP를 초기화하지 못했습니다: ' + e.message });
     }
   };
 
@@ -425,14 +457,23 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                           휴면 해제
                         </Button>
                       )}
-                      {isSuper && (
-                      <Button
-                        size="sm"
-                        onClick={() => handleOpenResetPassword(u)}
-                        icon={<KeyRound size={14} />}
-                        title="비밀번호 변경"
-                        aria-label="비밀번호 변경"
-                      />
+                      {isSuper && u.username !== currentUsername && (
+                        <>
+                          <Button
+                            size="sm"
+                            onClick={() => handleOpenResetPassword(u)}
+                            icon={<KeyRound size={14} />}
+                            title="임시 비밀번호 발급"
+                            aria-label="임시 비밀번호 발급"
+                          />
+                          <Button
+                            size="sm"
+                            onClick={() => handleResetOtp(u)}
+                            icon={<Smartphone size={14} />}
+                            title="OTP 초기화"
+                            aria-label="OTP 초기화"
+                          />
+                        </>
                       )}
                       {isSuper && u.username !== currentUsername && (
                         <Button
@@ -686,43 +727,48 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
         </div>
       )}
 
-      {/* Reset Password Modal */}
+      {/* 임시 비밀번호 발급 */}
       {showResetModal && resetTargetUser && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
+          <div role="dialog" aria-modal="true" className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
             <h3 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
               <KeyRound size={18} className="text-indigo-600" />
-              비밀번호 변경
+              임시 비밀번호 발급
             </h3>
-            <p className="text-xs text-slate-500 mb-4">
-              <b>'{resetTargetUser.username}'</b> 계정의 비밀번호를 관리자가 직접 바꿉니다.
-            </p>
 
-            <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  새 비밀번호 *
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={resetNewPassword}
-                  onChange={(e) => setResetNewPassword(e.target.value)}
-                  placeholder="예: NewPass2026!#"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  • 8자 이상, 영문 대·소문자, 숫자, 특수문자 중 3종류 이상을 섞어야 합니다. 로그인 중인 세션은 바로 끊깁니다.
+            {!issuedPassword ? (
+              <>
+                <p className="text-xs text-slate-600 mb-4 leading-relaxed">
+                  <b>'{resetTargetUser.username}'</b> 계정에 임시 비밀번호를 발급합니다.
+                  로그인 중이면 바로 로그아웃되고, 사용자는 <b>24시간 안에</b> 임시 비밀번호로 로그인해 새 비밀번호로 바꿔야 합니다.
+                  잠김·휴면 상태는 바뀌지 않으니 필요하면 먼저 해제하세요.
                 </p>
-              </div>
-
-              <div className="flex gap-2 pt-3 border-t border-slate-100">
-                <Button className="w-1/3 justify-center" onClick={() => setShowResetModal(false)}>취소</Button>
-                <Button type="submit" variant="primary" className="w-2/3 justify-center">
-                  비밀번호 변경
-                </Button>
-              </div>
-            </form>
+                <div className="flex gap-2 pt-3 border-t border-slate-100">
+                  <Button className="w-1/3 justify-center" onClick={closeResetModal} disabled={issuing}>취소</Button>
+                  <Button variant="primary" className="w-2/3 justify-center" onClick={handleIssueTemporaryPassword} disabled={issuing}>
+                    {issuing ? '발급 중...' : '임시 비밀번호 발급'}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-slate-600 mb-3">
+                  아래 값은 <b>지금 한 번만</b> 보입니다. 사내 메신저나 구두로 직접 전달하세요.
+                </p>
+                <div className="flex items-center gap-2 mb-3">
+                  <code className="flex-1 font-mono text-sm font-bold text-indigo-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 select-all break-all">
+                    {issuedPassword}
+                  </code>
+                  <Button size="sm" onClick={handleCopyIssued} icon={copied ? <Check size={12} /> : <Copy size={12} />}>
+                    {copied ? '복사됨' : '복사'}
+                  </Button>
+                </div>
+                <p className="text-[11px] text-slate-500 mb-4">
+                  임시 비밀번호만으로는 로그인할 수 없고 본인 OTP가 함께 필요합니다. 24시간이 지나면 다시 발급해야 합니다.
+                </p>
+                <Button variant="primary" className="w-full justify-center" onClick={closeResetModal}>닫기</Button>
+              </>
+            )}
           </div>
         </div>
       )}
