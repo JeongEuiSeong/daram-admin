@@ -14,6 +14,8 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
+
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -62,5 +64,20 @@ class PasswordChangeRequiredTest {
         mvc.perform(post("/api/v1/auth/me/otp/start").session(session)
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("허용 판정은 다른 검사처럼 매칭된 핸들러 패턴 기준: 인코딩만 다른 비밀번호 변경 주소도 통과")
+    void allowlistUsesHandlerPattern() throws Exception {
+        MockHttpSession session = mustChangeSession("operator1");
+        // %77 = 'w'. 같은 비밀번호 변경 핸들러로 가지만 원본 주소 문자열은 허용 목록과 다르다
+        mvc.perform(post(URI.create("/api/v1/auth/me/pass%77ord")).session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"Wrong1!\",\"newPassword\":\"FreshSecret2026!#\"}"))
+                .andExpect(status().isBadRequest());
+        // 인코딩된 다른 경로는 여전히 막힌다
+        mvc.perform(get(URI.create("/api/v1/pro%6Aects")).session(session))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("PASSWORD_CHANGE_REQUIRED"));
     }
 }
