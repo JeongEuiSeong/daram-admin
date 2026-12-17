@@ -355,6 +355,7 @@ flowchart TB
   - **사용 기록:** 대기열을 `ConcurrentLinkedDeque`로 바꾸고, 일시 장애로 못 보낸 묶음은 원래 순서 그대로 **대기열 앞**에 되돌립니다. 다음 주기에 같은 순서로 다시 나갑니다.
   - **실행 결과 보고:** 보고에는 그 시점의 전체 상태(건수·상태·시각)가 들어 있으므로, 실행마다 **최신 상태 1건만** 재전송 대기열(`LinkedHashMap`, 등록 순서 유지)에 둡니다. 배치 동기화 주기(5초)마다 순서대로 다시 보내고, 한 건이라도 일시 장애면 그 주기를 멈춰 뒤 건이 앞질러 가지 않게 합니다. 종료 보고(COMPLETED/FAILED 등)는 뒤이어 온 진행 중 보고로 덮어쓰지 않습니다.
   - **대안 검토(ADR):** Kafka 전송(아웃박스 + 소비자 그룹)을 설계까지 했으나, 브로커 운영·서명 검증·중복 제거·DLT 처리 부담이 관리 서버 1대·클라이언트 2개 규모의 이득보다 커서 보류했습니다(`docs/superpowers/specs/2026-12-15-kafka-transport-design.md`).
+- **설계 보완 (요청 형식 고정):** Spring 6.2의 `RestClient`는 앱에 XML 변환기가 있으면 본문을 XML로 보내므로, `DaramRestClientFactory`가 `Content-Type`과 `Accept`를 항상 JSON으로 지정합니다. 소비 서비스의 라이브러리 구성이 관리 서버 통신에 영향을 주지 않습니다.
 - **적용 기술 (Tech Stack):** Spring `RestClient` 예외 계층(`ResourceAccessException`, `RestClientResponseException`), `ConcurrentLinkedDeque` + `AtomicInteger` 건수, `@Scheduled`, `@PreDestroy`.
 - **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
   - **메모리 상한:** 사용 기록은 `daram.sdk.telemetry-buffer-max`(기본 10,000건)를 넘으면 가장 오래된 것부터 버리고 버린 건수를 1분에 한 번 경고합니다. 실행 보고는 `daram.sdk.batch.pending-report-max`(기본 500건)를 넘으면 진행 중 보고부터 버리고 종료 보고는 최대한 남깁니다.
@@ -413,7 +414,7 @@ flowchart TB
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **337개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 223개, `daram-sdk-spring-boot-starter` 107개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **338개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 223개, `daram-sdk-spring-boot-starter` 108개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:

@@ -87,6 +87,12 @@
             <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- 소비 서비스(ysg-batch)처럼 XML 변환기가 클래스패스에 있는 상황을 테스트한다 -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.dataformat</groupId>
+            <artifactId>jackson-dataformat-xml</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
