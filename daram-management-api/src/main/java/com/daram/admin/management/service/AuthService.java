@@ -5,7 +5,9 @@ import com.daram.admin.management.audit.AuditLogService;
 import com.daram.admin.management.domain.*;
 import com.daram.admin.management.dto.AuthDto;
 import com.daram.admin.management.repository.*;
+import com.daram.admin.management.security.policy.PasswordHistoryService;
 import com.daram.admin.management.security.policy.PasswordValidator;
+import com.daram.admin.management.security.policy.TemporaryPasswordGenerator;
 import com.daram.admin.management.security.project.ProjectAccessService;
 import com.daram.admin.management.security.session.SessionControlManager;
 import com.daram.admin.management.security.totp.TotpUtil;
@@ -41,6 +43,11 @@ public class AuthService {
     private final SessionControlManager sessionControlManager;
     private final AuditLogService auditLogService;
     private final Clock clock;
+    private final PasswordHistoryService passwordHistoryService;
+    private final TemporaryPasswordGenerator temporaryPasswordGenerator;
+
+    /** 휴면 전환 기준 (마지막 로그인, 없으면 계정 생성일부터) */
+    static final Duration DORMANT_AFTER = Duration.ofDays(90);
 
     /**
      * 1단계 로그인: ID & PW 검증
@@ -71,9 +78,12 @@ public class AuthService {
             throw new IllegalStateException("90일 동안 로그인하지 않아 계정이 비활성화(휴면)되었습니다. 최고 관리자에게 문의하세요.");
         }
 
-        if (user.getLastLoginAt() != null) {
-            long daysSinceLastLogin = Duration.between(user.getLastLoginAt(), Instant.now()).toDays();
-            if (daysSinceLastLogin >= 90) {
+        Instant lastActivity = user.getLastLoginAt() != null ? user.getLastLoginAt() : user.getCreatedAt();
+        if (user.getReactivatedAt() != null && (lastActivity == null || user.getReactivatedAt().isAfter(lastActivity))) {
+            lastActivity = user.getReactivatedAt();
+        }
+        if (lastActivity != null) {
+            if (Duration.between(lastActivity, Instant.now(clock)).compareTo(DORMANT_AFTER) >= 0) {
                 user.setStatus(UserStatus.DORMANT);
                 userRepository.save(user);
                 auditLogService.logWithContext("ACCOUNT_DORMANT_SWITCHED", "User", username, username,
@@ -100,6 +110,14 @@ public class AuthService {
             auditLogService.logWithContext("LOGIN_FAILED_PW", "User", username, username,
                     "Failed password attempt: " + attempts + "/5", clientIp, userAgent, null, null, null, 401, null, null);
             throw new IllegalArgumentException(String.format("비밀번호가 올바르지 않습니다. (연속 실패: %d/5회)", attempts));
+        }
+
+        // 임시 비밀번호는 24시간 안에만 쓸 수 있다 (비밀번호가 맞을 때만 알려준다)
+        if (Boolean.TRUE.equals(user.getMustChangePassword()) && user.getTempPasswordExpiresAt() != null
+                && Instant.now(clock).isAfter(user.getTempPasswordExpiresAt())) {
+            auditLogService.logWithContext("LOGIN_BLOCKED_TEMP_PW_EXPIRED", "User", username, username,
+                    "Expired temporary password", clientIp, userAgent, null, null, null, 403, null, null);
+            throw new IllegalStateException("임시 비밀번호의 유효 시간(24시간)이 지났습니다. 최고 관리자에게 재발급을 요청하세요.");
         }
 
         // 4. 1단계 통과 -> 세션에 1차 인증 완료 사용자명 임시 보관
@@ -251,6 +269,7 @@ public class AuthService {
                 .projectRoles(user.getRole() == RoleType.SUPER_ADMIN
                         ? Map.of() : new TreeMap<>(projectAccessService.rolesOf(user.getId())))
                 .lastLoginAt(user.getLastLoginAt())
+                .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
                 .build();
     }
 
@@ -273,6 +292,8 @@ public class AuthService {
         targetUser.setStatus(UserStatus.ACTIVE);
         targetUser.setFailedLoginAttempts(0);
         targetUser.setLockedAt(null);
+        // 해제 직후 오래된 마지막 로그인 시각 때문에 다시 휴면이 되지 않도록 해제 시각부터 다시 센다
+        targetUser.setReactivatedAt(Instant.now(clock));
         userRepository.save(targetUser);
 
         auditLogService.logWithContext("UNLOCK_USER", "User", String.valueOf(targetUserId), operatorUsername,
@@ -370,6 +391,7 @@ public class AuthService {
                 .build();
 
         UserEntity saved = userRepository.save(newUser);
+        passwordHistoryService.record(saved.getId(), saved.getPasswordHash());
         auditLogService.log("CREATE_USER", "User", saved.getUsername(), operatorUsername,
                 "New user created (role=" + role + ", memberships=" + memberships.size() + ")");
         for (AuthDto.MembershipRequest m : memberships) {
@@ -587,31 +609,255 @@ public class AuthService {
                 "/api/v1/auth/users/" + userId, 200, "{\"username\":\"" + targetUser.getUsername() + "\"}", null);
     }
 
+    /**
+     * 임시 비밀번호 발급 (최고 관리자 전용, 본인 제외). 서버가 만든 값을 한 번만 돌려주고 해시만 저장한다.
+     * 대상은 24시간 안에 이 값으로 로그인해 비밀번호를 바꿔야 하며, 기존 세션은 즉시 끊긴다.
+     * 잠김·휴면 상태는 바꾸지 않는다(해제는 별도 기능).
+     */
     @Transactional
-    public void resetPassword(Long userId, String newPassword, String operatorUsername) {
+    public String issueTemporaryPassword(Long userId, String operatorUsername) {
+        UserEntity targetUser = requireOtherUserBySuperAdmin(userId, operatorUsername, "임시 비밀번호 발급");
+
+        String temporary;
+        do {
+            temporary = temporaryPasswordGenerator.generate();
+        } while (temporary.toLowerCase().contains(targetUser.getUsername().toLowerCase()));
+        passwordHistoryService.assertNotReused(targetUser, temporary);
+
+        applyNewPassword(targetUser, passwordEncoder.encode(temporary), true);
+        sessionControlManager.forceExpireUser(targetUser.getUsername());
+
+        auditLogService.logWithContext("ISSUE_TEMP_PASSWORD", "User", String.valueOf(userId), operatorUsername,
+                "Temporary password issued for user '" + targetUser.getUsername() + "' (valid 24h, change required)",
+                null, null, null, "POST", "/api/v1/auth/users/" + userId + "/reset-password", 200, null, null);
+        return temporary;
+    }
+
+    /**
+     * 관리자 OTP 초기화 (최고 관리자 전용, 본인 제외). 휴대폰 분실 등으로 OTP 를 쓸 수 없는 사용자를 위해
+     * 등록된 시크릿을 지운다. 다음 로그인 때 최초 등록 흐름(QR)으로 다시 등록한다.
+     */
+    @Transactional
+    public void resetOtp(Long userId, String operatorUsername) {
+        UserEntity targetUser = requireOtherUserBySuperAdmin(userId, operatorUsername, "OTP 초기화");
+        targetUser.setOtpSecret(null);
+        targetUser.setLastOtpCode(null);
+        targetUser.setLastOtpAt(null);
+        userRepository.save(targetUser);
+        sessionControlManager.forceExpireUser(targetUser.getUsername());
+
+        auditLogService.logWithContext("RESET_OTP", "User", String.valueOf(userId), operatorUsername,
+                "OTP registration cleared for user '" + targetUser.getUsername() + "'",
+                null, null, null, "POST", "/api/v1/auth/users/" + userId + "/reset-otp", 200, null, null);
+    }
+
+    private UserEntity requireOtherUserBySuperAdmin(Long userId, String operatorUsername, String actionLabel) {
         UserEntity operator = userRepository.findByUsername(operatorUsername)
                 .orElseThrow(() -> new IllegalArgumentException("관리자를 찾을 수 없습니다."));
-
         if (operator.getRole() != RoleType.SUPER_ADMIN) {
-            throw new SecurityException("비밀번호 초기화는 최고 관리자(SUPER_ADMIN)만 수행할 수 있습니다.");
+            throw new SecurityException(actionLabel + "는 최고 관리자(SUPER_ADMIN)만 수행할 수 있습니다.");
         }
-
         UserEntity targetUser = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("대상 사용자를 찾을 수 없습니다."));
-
-        PasswordValidator.validate(newPassword, targetUser.getUsername());
-
-        targetUser.setPasswordHash(passwordEncoder.encode(newPassword));
-        targetUser.setPasswordChangedAt(Instant.now());
-        targetUser.setFailedLoginAttempts(0);
-        userRepository.save(targetUser);
-
-        sessionControlManager.removeSession(targetUser.getUsername());
-
-        auditLogService.logWithContext("RESET_PASSWORD", "User", String.valueOf(userId), operatorUsername,
-                "Password reset for user '" + targetUser.getUsername() + "'", null, null, null, "POST",
-                "/api/v1/auth/users/" + userId + "/reset-password", 200, null, null);
+        if (targetUser.getId().equals(operator.getId())) {
+            throw new IllegalArgumentException("본인 계정은 왼쪽 아래 '내 정보'에서 변경하세요.");
+        }
+        return targetUser;
     }
+
+    /** 내 정보 (왼쪽 하단 "내 정보" 팝업) */
+    @Transactional(readOnly = true)
+    public AuthDto.MyProfileResponse getMyProfile(String username) {
+        UserEntity user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        return AuthDto.MyProfileResponse.builder()
+                .username(user.getUsername())
+                .email(user.getEmail())
+                .role(user.getRole())
+                .lastLoginAt(user.getLastLoginAt())
+                .passwordChangedAt(user.getPasswordChangedAt())
+                .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
+                .build();
+    }
+
+    /**
+     * 내 비밀번호 변경. 현재 비밀번호를 확인하고(틀리면 로그인 실패 횟수에 합산, 5회 잠금),
+     * 복잡도와 최근 5개 재사용 금지를 검사한다. 성공하면 세션 ID 를 새로 발급하고 임시 비밀번호 상태를 푼다.
+     */
+    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
+    public void changeMyPassword(String username, AuthDto.ChangePasswordRequest request, HttpServletRequest httpRequest) {
+        UserEntity user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        String clientIp = extractClientIp(httpRequest);
+        String userAgent = httpRequest.getHeader("User-Agent");
+
+        verifyCurrentPassword(user, request.getCurrentPassword(), clientIp, userAgent, "PASSWORD_CHANGE");
+        resetFailedAttempts(user); // 현재 비밀번호가 맞으면 실패 횟수를 초기화 (새 비밀번호가 거부돼도 유지)
+
+        String newPassword = request.getNewPassword();
+        PasswordValidator.validate(newPassword, username);
+        passwordHistoryService.assertNotReused(user, newPassword);
+
+        applyNewPassword(user, passwordEncoder.encode(newPassword), false);
+
+        httpRequest.changeSessionId();
+        HttpSession session = httpRequest.getSession();
+        sessionControlManager.registerSession(username, session);
+        session.setAttribute(SESSION_USER_KEY, buildSessionUser(user));
+
+        auditLogService.logWithContext("PASSWORD_CHANGED", "User", username, username,
+                "User changed own password", clientIp, userAgent, null, "POST", "/api/v1/auth/me/password", 200, null, null);
+    }
+
+    /**
+     * 본인 확인용 현재 비밀번호 검사. 틀리면 로그인 실패 횟수를 올리고 5회째 계정을 잠그며 세션을 끊는다.
+     */
+    private void verifyCurrentPassword(UserEntity user, String currentPassword, String clientIp, String userAgent, String action) {
+        if (currentPassword != null && passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            return;
+        }
+        int attempts = user.getFailedLoginAttempts() + 1;
+        user.setFailedLoginAttempts(attempts);
+        if (attempts >= 5) {
+            user.setStatus(UserStatus.LOCKED);
+            user.setLockedAt(Instant.now(clock));
+            userRepository.save(user);
+            sessionControlManager.forceExpireUser(user.getUsername());
+            auditLogService.logWithContext(action + "_LOCKED", "User", user.getUsername(), user.getUsername(),
+                    "Account locked due to 5 wrong current passwords", clientIp, userAgent, null, null, null, 403, null, null);
+            throw new IllegalStateException("현재 비밀번호 5회 연속 오류로 계정이 잠겼습니다. 최고 관리자에게 해제를 요청하세요.");
+        }
+        userRepository.save(user);
+        auditLogService.logWithContext(action + "_FAILED_CURRENT_PW", "User", user.getUsername(), user.getUsername(),
+                "Wrong current password: " + attempts + "/5", clientIp, userAgent, null, null, null, 401, null, null);
+        throw new IllegalArgumentException(String.format("현재 비밀번호가 올바르지 않습니다. (연속 실패: %d/5회)", attempts));
+    }
+
+    private void resetFailedAttempts(UserEntity user) {
+        if (user.getFailedLoginAttempts() != 0) {
+            user.setFailedLoginAttempts(0);
+            userRepository.save(user);
+        }
+    }
+
+    /** 새 비밀번호 해시를 저장하고 이력에 남긴다. temporary 면 다음 로그인 때 변경을 강제한다(24시간 유효). */
+    private void applyNewPassword(UserEntity user, String passwordHash, boolean temporary) {
+        Instant now = Instant.now(clock);
+        // 이력이 없던 계정(마이그레이션 이후 이력 없이 만들어진 계정)은 바꾸기 전 비밀번호도 이력에 남긴다
+        passwordHistoryService.recordIfAbsent(user.getId(), user.getPasswordHash());
+        user.setPasswordHash(passwordHash);
+        user.setPasswordChangedAt(now);
+        user.setFailedLoginAttempts(0);
+        user.setMustChangePassword(temporary);
+        user.setTempPasswordExpiresAt(temporary ? now.plus(TEMP_PASSWORD_VALIDITY) : null);
+        userRepository.save(user);
+        passwordHistoryService.record(user.getId(), passwordHash);
+    }
+
+    /** OTP 재발급 중인 새 시크릿 (확인 전까지 기존 OTP 유지) */
+    public static final String SESSION_PENDING_OTP_SECRET = "PENDING_OTP_SECRET";
+    public static final String SESSION_PENDING_OTP_CREATED_AT = "PENDING_OTP_CREATED_AT";
+    private static final String SESSION_PENDING_OTP_FAILURES = "PENDING_OTP_FAILURES";
+    static final Duration PENDING_OTP_VALIDITY = Duration.ofMinutes(10);
+    private static final int PENDING_OTP_MAX_FAILURES = 5;
+
+    /**
+     * OTP 재발급 1단계. 현재 비밀번호(틀리면 잠금 횟수 합산)와 지금 OTP 로 본인을 확인한 뒤,
+     * 새 시크릿을 세션에만 보관하고 QR 용 주소를 돌려준다. DB 의 OTP 는 아직 바꾸지 않는다.
+     */
+    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
+    public AuthDto.OtpReissueStartResponse startOtpReissue(String username, AuthDto.OtpReissueStartRequest request,
+                                                           HttpServletRequest httpRequest) {
+        UserEntity user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        String clientIp = extractClientIp(httpRequest);
+        String userAgent = httpRequest.getHeader("User-Agent");
+
+        verifyCurrentPassword(user, request.getCurrentPassword(), clientIp, userAgent, "OTP_REISSUE");
+        if (!verifyOtpForReauth(username, request.getOtpCode())) {
+            // OTP 오류도 로그인 실패 횟수에 합산한다. 아니면 비밀번호를 아는 세션 탈취자가 OTP 를 무제한 추측해 자기 OTP 를 등록할 수 있다
+            int attempts = user.getFailedLoginAttempts() + 1;
+            user.setFailedLoginAttempts(attempts);
+            if (attempts >= 5) {
+                user.setStatus(UserStatus.LOCKED);
+                user.setLockedAt(Instant.now(clock));
+                userRepository.save(user);
+                sessionControlManager.forceExpireUser(username);
+                auditLogService.logWithContext("OTP_REISSUE_LOCKED", "User", username, username,
+                        "Account locked due to 5 wrong OTP codes during OTP reissue", clientIp, userAgent, null, null, null, 403, null, null);
+                throw new IllegalStateException("OTP 5회 연속 오류로 계정이 잠겼습니다. 최고 관리자에게 해제를 요청하세요.");
+            }
+            userRepository.save(user);
+            auditLogService.logWithContext("OTP_REISSUE_FAILED_OTP", "User", username, username,
+                    "Wrong OTP during reissue: " + attempts + "/5", clientIp, userAgent, null, null, null, 401, null, null);
+            throw new IllegalArgumentException(String.format("현재 OTP 번호가 올바르지 않습니다. (연속 실패: %d/5회)", attempts));
+        }
+
+        // 비밀번호와 OTP 가 모두 맞을 때만 초기화한다. 비밀번호만 맞아도 초기화하면 OTP 오류가 5회에 닿지 않아 무제한 추측이 가능해진다
+        resetFailedAttempts(user);
+
+        String newSecret = TotpUtil.generateSecretKey();
+        HttpSession session = httpRequest.getSession();
+        session.setAttribute(SESSION_PENDING_OTP_SECRET, newSecret);
+        session.setAttribute(SESSION_PENDING_OTP_CREATED_AT, Instant.now(clock));
+        session.setAttribute(SESSION_PENDING_OTP_FAILURES, 0);
+
+        auditLogService.logWithContext("OTP_REISSUE_STARTED", "User", username, username,
+                "OTP reissue started (pending confirmation)", clientIp, userAgent, null, "POST", "/api/v1/auth/me/otp/start", 200, null, null);
+        return AuthDto.OtpReissueStartResponse.builder()
+                .otpSecret(newSecret)
+                .otpAuthUrl(TotpUtil.getOtpAuthUrl("DaramAdmin", username, newSecret))
+                .build();
+    }
+
+    /**
+     * OTP 재발급 2단계. 새 앱에 표시된 번호가 맞을 때만 시크릿을 교체한다.
+     * 10분이 지나거나 5번 틀리면 대기값을 버리고 처음부터 다시 하게 한다.
+     */
+    @Transactional
+    public void confirmOtpReissue(String username, String otpCode, HttpServletRequest httpRequest) {
+        HttpSession session = httpRequest.getSession(false);
+        String pending = session != null ? (String) session.getAttribute(SESSION_PENDING_OTP_SECRET) : null;
+        Instant createdAt = session != null ? (Instant) session.getAttribute(SESSION_PENDING_OTP_CREATED_AT) : null;
+        if (pending == null || createdAt == null
+                || Duration.between(createdAt, Instant.now(clock)).compareTo(PENDING_OTP_VALIDITY) > 0) {
+            clearPendingOtp(session);
+            throw new IllegalStateException("OTP 재발급 시간이 지났습니다. 처음부터 다시 진행하세요.");
+        }
+        if (!TotpUtil.verifyCode(pending, otpCode)) {
+            Integer failures = (Integer) session.getAttribute(SESSION_PENDING_OTP_FAILURES);
+            int next = (failures == null ? 0 : failures) + 1;
+            if (next >= PENDING_OTP_MAX_FAILURES) {
+                clearPendingOtp(session);
+                throw new IllegalArgumentException("새 OTP 번호를 5번 틀렸습니다. 처음부터 다시 진행하세요.");
+            }
+            session.setAttribute(SESSION_PENDING_OTP_FAILURES, next);
+            throw new IllegalArgumentException(String.format("새 OTP 번호가 올바르지 않습니다. (%d/5회)", next));
+        }
+
+        UserEntity user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        user.setOtpSecret(pending);
+        user.setOtpEnabled(true);
+        recordOtpUse(user, otpCode);
+        userRepository.save(user);
+        clearPendingOtp(session);
+
+        auditLogService.logWithContext("OTP_REISSUED", "User", username, username,
+                "OTP secret replaced after confirmation", extractClientIp(httpRequest), httpRequest.getHeader("User-Agent"),
+                null, "POST", "/api/v1/auth/me/otp/confirm", 200, null, null);
+    }
+
+    private void clearPendingOtp(HttpSession session) {
+        if (session != null) {
+            session.removeAttribute(SESSION_PENDING_OTP_SECRET);
+            session.removeAttribute(SESSION_PENDING_OTP_CREATED_AT);
+            session.removeAttribute(SESSION_PENDING_OTP_FAILURES);
+        }
+    }
+
+    /** 임시 비밀번호 유효 시간 */
+    static final Duration TEMP_PASSWORD_VALIDITY = Duration.ofHours(24);
 
     private String extractClientIp(HttpServletRequest request) {
         String xf = request.getHeader("X-Forwarded-For");

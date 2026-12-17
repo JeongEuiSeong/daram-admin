@@ -58,7 +58,16 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             "/api/v1/auth/logout", Set.of("GET", "POST"),
             "/api/v1/auth/page-access", Set.of("GET", "POST"),
             "/api/v1/batches/cron-preview", Set.of("GET"),
-            "/api/v1/auth/users", Set.of("GET", "POST")
+            "/api/v1/auth/users", Set.of("GET", "POST"),
+            "/api/v1/auth/me", Set.of("GET"),
+            "/api/v1/auth/me/**", Set.of("POST")
+    );
+
+    /** 임시 비밀번호로 로그인한 세션이 쓸 수 있는 경로 → 메서드 (그 외는 403 PASSWORD_CHANGE_REQUIRED) */
+    private static final Map<String, Set<String>> PASSWORD_CHANGE_ALLOWLIST = Map.of(
+            "/api/v1/auth/logout", Set.of("GET", "POST"),
+            "/api/v1/auth/me", Set.of("GET"),
+            "/api/v1/auth/me/password", Set.of("POST")
     );
 
     private static final List<String> PUBLIC_PATHS = List.of(
@@ -108,9 +117,17 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        boolean isWriteMethod = isWriteMethod(method);
         // 매칭된 핸들러 패턴(없으면 원본 URI). 경로 정규화 차이(;matrix, 인코딩 등)로 인한 판정 우회를 막는다.
         String handlerPattern = handlerPattern(request, uri);
+
+        // 임시 비밀번호로 로그인한 세션: 비밀번호를 바꾸기 전에는 역할과 관계없이 변경 관련 경로만 허용
+        if (user.isMustChangePassword() && !isAllowed(PASSWORD_CHANGE_ALLOWLIST, handlerPattern, method)) {
+            writeError(response, HttpStatus.FORBIDDEN, "PASSWORD_CHANGE_REQUIRED",
+                    "임시 비밀번호로 로그인했습니다. 비밀번호를 먼저 변경하세요.");
+            return false;
+        }
+
+        boolean isWriteMethod = isWriteMethod(method);
 
         // 4. 최고 관리자 (SUPER_ADMIN)는 모든 API 접근 허용 (단, 보관된 프로젝트에 대한 쓰기는 409)
         if (user.getRole() == RoleType.SUPER_ADMIN) {
@@ -201,6 +218,15 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
 
         writeError(response, HttpStatus.FORBIDDEN, "FORBIDDEN",
                 "접근 권한이 없습니다. (해당 프로젝트 또는 API에 대한 권한이 없습니다.)");
+        return false;
+    }
+
+    private boolean isAllowed(Map<String, Set<String>> allowlist, String path, String method) {
+        for (Map.Entry<String, Set<String>> e : allowlist.entrySet()) {
+            if (pathMatcher.match(e.getKey(), path) && e.getValue().contains(method.toUpperCase())) {
+                return true;
+            }
+        }
         return false;
     }
 

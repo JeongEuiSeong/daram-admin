@@ -55,6 +55,7 @@ flowchart TB
 | **분산 거버넌스** | **분산 Saga 오케스트레이터 (`SagaCoordinator`)** | Fluent Builder DSL, LIFO Compensation, State Machine | 다단계 분산 서비스 호출(재고 $\rightarrow$ 포인트 $\rightarrow$ PG 결제) 중 중간 단계 장애 발생 시 이전 단계들을 역순으로 자동 롤백/보상 |
 | **금융권 보안** | **Google OTP 2차 인증 (2FA TOTP)** | RFC 6238 TOTP, HmacSHA1, Base32 | 금융 보안 규정에 따른 관리자 콘솔 2팩터 필수 인증 구현 |
 | **금융권 보안** | **비밀번호 5회 오류 계정 잠금** | BCrypt, Spring Data JDBC/JPA, Transaction Isolation | 무차별 대입(Brute-Force) 공격 차단 및 최고관리자(`SUPER_ADMIN`) 해제 거버넌스 |
+| **금융권 보안** | **비밀번호 이력·본인 변경·임시 비밀번호·OTP 재발급** | `password_history`(BCrypt 해시 이력, Flyway V11), `PasswordEncoder.matches` 이력 대조, `SecureRandom` 임시 비밀번호, 세션 대기 OTP 시크릿, `RbacAccessInterceptor` 변경 강제, 브라우저 `qrcode` | 최근 5개 비밀번호 재사용 금지, 본인 변경 시 현재 비밀번호 확인, 관리자가 남의 비밀번호를 알지 못하도록 1회 표시 임시 비밀번호 + 첫 로그인 변경 강제, OTP 는 새 번호 확인 후에만 교체해 잠김 사고 방지 |
 | **금융권 보안** | **90일 미접속 휴면 계정 자동 전환** | Instant/ChronoUnit, Scheduled Audit Batch | 방치된 관리자 계정을 탈취하여 악용하는 보안 위협 차단 |
 | **금융권 보안** | **안전한 세션 쿠키 & 중복 로그인 방어** | HttpOnly, SameSite=Strict, Secure, ConcurrentSessionMap | XSS를 통한 세션 탈취 방지, 15분 유휴 타임아웃, 다중 기기 중복 로그인 감지 및 이전 세션 강제 만료 |
 | **보안 & 인가** | **메뉴 & 백엔드 API RBAC 이중 차단** | HandlerInterceptor, PatternMatcher, Spring Web | 권한 없는 화면의 UI 진입 차단뿐만 아니라, DevTools/cURL 등을 통한 직접적인 백엔드 REST API 호출까지 403 Forbidden 차단 |
@@ -134,8 +135,19 @@ flowchart TB
 - **존재 이유:** 무차별 비밀번호 대입 공격 방어 및 미사용 퇴사자/방치 계정을 통한 내부 침해 방지.
 - **설계 및 해결 방식:**
   - **5회 연속 실패 시 잠금:** 비밀번호 또는 OTP 5회 실패 시 계정을 즉시 `LOCKED`로 격리. (실패 카운트 변경이 트랜잭션 롤백에 취소되지 않도록 트랜잭션 격리 분리).
-  - **90일 미접속 휴면 전환:** 마지막 로그인 일시로부터 90일 경과 시 계정을 `DORMANT`로 변경하여 로그인 차단.
+  - **90일 미접속 휴면 전환:** 마지막 로그인 일시로부터 90일 경과 시 계정을 `DORMANT`로 변경하여 로그인 차단. 한 번도 로그인하지 않은 계정은 생성일부터 세어, 만들어 두고 방치한 계정도 막는다(주입형 `Clock` 기준). 최고관리자가 해제하면 해제 시각(`reactivated_at`)부터 다시 세어, 해제 직후 오래된 로그인 시각 때문에 곧바로 다시 휴면되지 않는다.
   - **최고관리자 원클릭 해제:** `SUPER_ADMIN` 권한자만 감사 로그를 남기며 계정을 잠금 해제(Unlock) 가능.
+
+#### 2-1) 비밀번호 이력·본인 변경·임시 비밀번호·OTP 재발급
+- **존재 이유 (Problem & Why):** 사용자가 스스로 비밀번호를 바꿀 길이 없어 최고관리자가 "초기화"로 대신 정해 주었고, 이 경로는 현재 비밀번호를 묻지 않아 본인 계정에서도 확인을 우회할 수 있었다. 관리자가 정한 비밀번호는 관리자와 전달 경로(메신저 등)에 평문으로 남고, 같은 비밀번호를 돌려 쓰는 것도 막지 못했다. OTP 는 휴대폰 교체·분실 시 바꿀 방법이 없었다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **최근 5개 재사용 금지:** `password_history` 에 BCrypt 해시만 저장(사용자별 최근 5개, 현재 포함). BCrypt 는 매번 다른 솔트를 해시 문자열 안에 함께 저장하므로 해시끼리 같은지 비교할 수 없어, 저장된 해시마다 `PasswordEncoder.matches(새 비밀번호, 해시)` 로 대조한다. 이력이 없는 계정(마이그레이션 이후 이력 없이 만들어진 계정)은 바꾸기 전 해시를 먼저 이력에 남겨 직전 비밀번호로 되돌아가는 것도 막는다.
+  - **본인 변경 (왼쪽 아래 "내 정보"):** 현재 비밀번호를 확인하고, 틀리면 로그인 실패 횟수에 합산해 5회째 잠그고 세션을 끊는다(세션 탈취자의 대입 차단). 성공 시 세션 ID 를 재발급한다.
+  - **임시 비밀번호 (최고관리자, 본인 제외):** 관리자는 값을 정하지 않는다. 서버가 `SecureRandom` 으로 16자(헷갈리는 문자 제외, 복잡도 규칙 통과)를 만들어 응답에서 한 번만 보여주고 해시만 저장한다. 대상은 기존 세션이 즉시 끊기고, 24시간 안에 로그인해야 하며, OTP 까지 통과해도 비밀번호를 바꾸기 전에는 인터셉터가 다른 모든 API 를 `403 PASSWORD_CHANGE_REQUIRED` 로 막는다(역할 무관).
+  - **OTP 재발급 (본인):** 현재 비밀번호 + 지금 OTP(90초 재사용 금지)로 본인 확인 → 새 시크릿은 세션에만 보관(10분)하고 QR 표시 → 새 앱의 6자리가 맞을 때만 DB 시크릿을 교체한다. 확인 전에 창을 닫으면 기존 OTP 가 그대로라 등록 실수로 계정에 못 들어가는 일이 없다. 새 번호를 5번 틀리면 대기값을 버린다.
+  - **관리자 OTP 초기화:** 휴대폰을 잃어 로그인 자체를 못 하는 사용자를 위해 시크릿을 지우면, 다음 로그인 때 기존 최초 등록 흐름(QR)으로 다시 등록한다.
+- **적용 기술 및 라이브러리 (Tech Stack):** BCrypt(`PasswordEncoder`), Flyway V11(`password_history`, `users.must_change_password`/`temp_password_expires_at`, 기존 해시 이관), `SecureRandom`, RFC 6238 TOTP(`otpauth://` URI), `HttpSession` 속성, `HandlerInterceptor`, 브라우저 `qrcode`(QR 을 클라이언트에서 생성).
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):** 임시 비밀번호 값은 감사 로그·애플리케이션 로그에 남기지 않는다(테스트로 확인). 만료된 임시 비밀번호는 비밀번호가 맞을 때만 "재발급 요청" 을 알린다(잠김·휴면 안내는 기존처럼 비밀번호 확인 전에 나간다). OTP 재발급의 현재 OTP 오류도 로그인 실패 횟수에 합산해 5회째 잠그고 세션을 끊으므로, 비밀번호를 아는 세션 탈취자가 OTP 를 추측해 자기 기기를 등록할 수 없다. 실패 횟수는 비밀번호 변경에서는 현재 비밀번호가 맞으면, OTP 재발급에서는 비밀번호와 OTP 가 모두 맞을 때만 초기화한다(비밀번호만 맞아도 초기화하면 OTP 오류가 5회에 닿지 않는다). 잠김(423)·세션 끊김(401) 응답을 받으면 화면은 이유를 안내하며 로그인 화면으로 돌아가고, QR 을 찍는 중에는 팝업 바깥 클릭·Esc 로 닫히지 않는다. 임시 비밀번호 응답은 Spring Security 기본 헤더(`Cache-Control: no-cache, no-store`)로 캐시되지 않으며 테스트로 고정했다. 관리자 초기화는 잠김·휴면을 풀지 않아 해제 판단을 별도로 남긴다. OTP QR 은 외부 QR 서비스에 시크릿을 보내지 않도록 브라우저에서 그린다.
 
 #### 3) 세션 쿠키 보안 & 동시 로그인 차단
 - **존재 이유:** JWT(Local Storage) 탈취로 인한 영구 세션 하이재킹 위험 방지 및 보안 감사 준수.
@@ -408,13 +420,16 @@ flowchart TB
 | **Environment Variable Naming** | Spring relaxed binding 표준 이름(`DARAM_SDK_ENV_TYPE` 등) + `Origin` 기반 출처 판정 | 별도 커스텀 이름을 정하지 않고 Spring이 이미 같은 속성으로 바인딩하는 표준 환경 변수 이름을 그대로 쓰면 k8s 매니페스트가 단순하고, `Origin`으로 값이 yml 리터럴인지 외부 주입인지 값을 읽지 않고도 구분할 수 있다 |
 | **Container & Orchestration** | Maven Jib, Private GHCR, k3s, Traefik Gateway API, ArgoCD, HPA v2 | 로컬 Docker 데몬 없는 ARM64 OCI 이미지 빌드, `ingress-nginx` 은퇴에 따른 표준 Gateway API(`HTTPRoute`) 라우팅, GitOps Pull 자동 배포(ArgoCD) 및 CPU 기반 오토스케일링 구현 |
 | **UI Wording** | 라벨은 업무 용어, 식별자는 원문 (영어 병기 제거, 정책 키·플래그 키·Cron·JSON·상태 코드는 그대로) | 운영자·사무직이 "Draft/Snapshot/Rollback" 같은 개발 용어 때문에 설정을 바꿀 위치를 찾지 못했다. 화면 문구는 `작성 중 변경`·`배포 버전`·`되돌리기`처럼 업무 용어로 통일하되, 코드·로그·SDK 문서와 대조해야 하는 식별자는 원문을 유지해 번역으로 인한 오인을 막는다. 메뉴 이름은 `navigation.ts`와 Flyway V10(`MenuRenameMigrationTest`)이 같은 값을 쓴다 |
+| **Password Reuse Check** | 이력 해시마다 `PasswordEncoder.matches` (해시 동등 비교 배제) | BCrypt 는 같은 비밀번호도 솔트가 달라 해시가 매번 다르므로 동등 비교가 불가능하다. 솔트를 빼거나 결정적 해시를 따로 저장하면 레인보우 테이블 방어를 스스로 깨게 된다. 5개 대조(약 0.3~0.5초)는 비밀번호 변경 때만 일어나 비용이 문제되지 않는다 |
+| **Admin Password Reset** | 임시 비밀번호 1회 표시 + 첫 로그인 변경 강제(24시간) | 관리자가 비밀번호를 정해 주면 관리자와 전달 경로에 평문이 남는다. 메일 재설정 링크는 발송 인프라가 없어 범위가 커진다. 임시 값은 OTP 없이는 쓸 수 없고 곧바로 바뀌므로 전달 중 노출 피해가 짧다 |
+| **OTP QR Rendering** | 브라우저 `qrcode` 라이브러리 | 외부 QR 생성 API 는 OTP 시크릿을 제3자에게 보내고, 서버 측 ZXing 은 의존성과 이미지 전송이 늘어난다. `otpauth://` URI 를 받은 클라이언트가 직접 그리면 시크릿이 브라우저 밖으로 나가지 않는다 |
 | **Shared Button variants** | 공용 `Button`의 `primary`/`secondary`/`danger` 세 종류 + `size="sm"`(13px) | 페이지마다 제각각이던 버튼 색·글자 크기(10px대 포함)를 한 컴포넌트로 모아 위험 동작(삭제·되돌리기)이 항상 같은 모양으로 보이게 하고, 최소 글자 크기를 한 곳에서 지킨다. 새 의존성 없이 Tailwind만 사용 |
 
 ---
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **338개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 223개, `daram-sdk-spring-boot-starter` 108개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **370개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 255개, `daram-sdk-spring-boot-starter` 108개, `daram-test-agent` 1개) + `sample-receiver-service` 및 `daram-admin-ui`(`npm run build`) 클린 빌드 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -452,6 +467,7 @@ flowchart TB
   19. `HeartbeatPayloadTest` / `PolicyKeyListCodecTest` / `HeartbeatPolicyReportTest` / `PolicyUsageControllerTest` (정책 사용 현황 콘솔): 하트비트 보고의 null(보고 실패)·빈 목록(선언 없음) 구분과 `fallback = usingFallback − missing`, 목록 정규화(공백 제거·중복 제거·정렬·128자 초과 제거·500개 상한)와 개수만 남기는 WARN, null 보고의 컬럼 NULL 덮어쓰기, 비정상 보고에도 하트비트 항상 200, policy-usage의 VIEWER+ 읽기·비멤버 403·없는 프로젝트 404·`envType` 누락 400, 5분 생존 기준과 서비스별 합집합·`(이름 없음)` 묶음, 최신 스냅샷 대비 누락 계산·손상 스냅샷 시 빈 누락, 값 비노출
   20. `MenuRenameMigrationTest` (콘솔 메뉴 이름 변경): Flyway V10 적용 후 13개 메뉴의 이름이 새 이름으로 바뀌었는지만 검증(`menu_code`·권한 행 불변은 이름 컬럼만 UPDATE하는 마이그레이션 설계에 의존하며 단언 대상은 아님). UI는 `npm run build`(tsc + vite) 통과
   21. `HttpTelemetryPublisherTest` / `DaramBatchClientReportRetryTest` (일시 장애 재전송): 503·연결 실패 시 사용 기록 묶음 보관 후 원래 순서대로 전달, 400 시 폐기(무한 재시도 없음), 상한 초과 시 가장 오래된 기록 폐기, 서버 무응답 시 종료 플러시가 5초 안에 끝남, 실행 보고는 실행별 최신 상태 1건만 재전송, 대기 중 종료 보고를 뒤의 진행 중 보고가 덮지 않음, 새 보고 성공 시 이전 대기 건 정리, 상한 초과 시 진행 중 보고부터 폐기, 재전송 중 일시 장애면 그 주기 중단
+  22. `PasswordHistoryServiceTest` / `AuthServiceTest` / `TemporaryPasswordGeneratorTest` / `PasswordChangeRequiredTest` (비밀번호·OTP 정책): 최근 5개(현재 포함) 재사용 거부·6번째 이전 허용·이력 5개 유지, 이력 없는 계정의 현재 비밀번호 거부, 본인 변경 시 현재 비밀번호 오류 횟수 합산·5회 잠금·성공 시 세션 ID 재발급과 직전 비밀번호 재사용 거부, 미로그인 계정 생성일 기준 90일 휴면, 계정 생성 시 이력 기록, 임시 비밀번호 16자·복잡도 1000회 통과, 발급 시 변경 강제·24시간 유효·감사 로그 평문 없음, 본인·비 최고관리자 발급 거부, 만료 거부, 로그인 세션 강제 표시, 강제 변경 중 일반 API 403·변경 경로만 허용, OTP 재발급 본인 확인·확인 전 기존 OTP 유지·확인 후 교체·5회 오류 시 폐기·10분 만료, 관리자 OTP 초기화 후 QR 재등록 흐름, 휴면 해제 후 로그인 성공(로그인 이력 유무 모두), OTP 재발급 시작의 OTP 5회 오류 잠금·세션 종료, 현재 비밀번호(재발급은 비밀번호+OTP)가 맞을 때 실패 횟수 초기화와 비밀번호만 맞을 때 유지, 임시 비밀번호 응답 `no-store`. UI 는 `npm run build` 통과(브라우저 확인은 미실시)
 - **k3s 3노드 클러스터(ARM64) 컨테이너 배포 검증 (`lab` 네임스페이스):**
   1. **Jib ARM64 이미지 빌드 & Private GHCR 배포:** Docker 데몬 없이 `./mvnw -pl daram-management-api -am package -DskipTests ... jib:build`로 `ghcr.io/jeongeuiseong/daram-management-api:v0.1.1` 푸시 및 `daram-admin-ui`(`nginxinc/nginx-unprivileged:1.27-alpine`, SPA fallback + `/healthz`) `v0.1.0` 이미지 푸시·`ghcr-secret` 기반 Pull 검증.
   2. **PostgreSQL 17(`postgres.lab:5432/daram_admin`) 전용 DB/계정 분리 & 노드 분산 배치:** 최소 권한 전용 계정(`daram_user`, `NOSUPERUSER`) 및 전용 DB(`daram_admin`) 분리, Flyway V1~V3 마이그레이션 적용 및 `DataInitializer` 샘플 시드 초기화 성공. `postgres-0`(`node01`), `daram-admin-ui`(`node02`), `daram-management-api`(`node03`) 3노드 분산 배치 확인.

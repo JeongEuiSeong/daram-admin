@@ -186,6 +186,22 @@ export interface AuthSessionUser {
   /** ACTIVE 프로젝트별 역할. SUPER_ADMIN은 빈 맵(role 로 전체 권한 판단). */
   projectRoles: Record<string, ProjectRole>;
   lastLoginAt?: string;
+  /** 임시 비밀번호로 로그인함: 비밀번호를 바꾸기 전까지 다른 화면을 쓸 수 없다 */
+  mustChangePassword?: boolean;
+}
+
+export interface MyProfile {
+  username: string;
+  email: string;
+  role: AuthSessionUser['role'];
+  lastLoginAt?: string;
+  passwordChangedAt?: string;
+  mustChangePassword: boolean;
+}
+
+export interface OtpReissueStart {
+  otpSecret: string;
+  otpAuthUrl: string;
 }
 
 export interface UserSummary {

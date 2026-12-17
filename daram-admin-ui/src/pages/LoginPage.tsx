@@ -2,13 +2,16 @@ import React, { useState } from 'react';
 import { Button } from '../components/Button';
 import { loginStep1, loginStep2 } from '../api/client';
 import { AuthSessionUser } from '../types';
+import { OtpQrCode } from '../components/OtpQrCode';
 import { ShieldCheck, Lock, User, KeyRound, AlertTriangle, ArrowRight, CheckCircle2, QrCode } from 'lucide-react';
 
 interface LoginPageProps {
   onLoginSuccess: (user: AuthSessionUser) => void;
+  /** 로그인 화면으로 돌아온 이유 (계정 잠김, 세션 끊김 등) */
+  notice?: string | null;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, notice }) => {
   const [step, setStep] = useState<'CREDENTIALS' | 'OTP'>('CREDENTIALS');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -73,6 +76,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
 
         {/* Content Body */}
         <div className="p-6 sm:p-8">
+          {notice && !errorMsg && (
+            <div className="mb-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-sm text-amber-800">
+              <AlertTriangle size={16} className="text-amber-500 shrink-0 mt-0.5" />
+              <div>{notice}</div>
+            </div>
+          )}
           {errorMsg && (
             <div className="mb-5 p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-sm text-rose-700 animate-shake">
               <AlertTriangle size={16} className="text-rose-500 shrink-0 mt-0.5" />
@@ -154,17 +163,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               </div>
 
               {otpInfo?.otpSecret && (
-                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-1">
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 space-y-2">
                   <div className="font-bold flex items-center gap-1">
                     <QrCode size={13} />
-                    OTP 등록 키 (최초 로그인 시):
+                    OTP 등록 (최초 로그인)
                   </div>
-                  <div className="font-mono font-black text-xs text-indigo-700 select-all bg-white p-1 rounded border border-amber-200 text-center">
-                    {otpInfo.otpSecret}
-                  </div>
-                  <p className="text-xs text-amber-700">
-                    인증 앱에서 "설정 키 입력"을 누르고 위 키를 등록하세요.
-                  </p>
+                  {otpInfo.qrCodeUrl ? (
+                    <OtpQrCode otpAuthUrl={otpInfo.qrCodeUrl} secret={otpInfo.otpSecret} />
+                  ) : (
+                    <div className="font-mono font-black text-xs text-indigo-700 select-all bg-white p-1 rounded border border-amber-200 text-center">
+                      {otpInfo.otpSecret}
+                    </div>
+                  )}
                 </div>
               )}
 

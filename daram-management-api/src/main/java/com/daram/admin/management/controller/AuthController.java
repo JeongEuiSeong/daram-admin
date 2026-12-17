@@ -105,6 +105,57 @@ public class AuthController {
         return ResponseEntity.ok().build();
     }
 
+    /** 내 정보 */
+    @GetMapping("/me")
+    public ResponseEntity<?> myProfile(HttpSession session) {
+        AuthDto.LoginSuccessResponse me = getOperator(session);
+        return ResponseEntity.ok(authService.getMyProfile(me.getUsername()));
+    }
+
+    /** 내 비밀번호 변경 (현재 비밀번호 확인 + 최근 5개 재사용 금지) */
+    @PostMapping("/me/password")
+    public ResponseEntity<?> changeMyPassword(@RequestBody AuthDto.ChangePasswordRequest request,
+                                              HttpSession session, HttpServletRequest httpRequest) {
+        AuthDto.LoginSuccessResponse me = getOperator(session);
+        try {
+            authService.changeMyPassword(me.getUsername(), request, httpRequest);
+            return ResponseEntity.ok(Map.of("success", true, "message", "비밀번호를 변경했습니다."));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.LOCKED).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    /** OTP 재발급 시작: 현재 비밀번호 + 현재 OTP 확인 후 새 QR 정보 반환 (아직 교체 전) */
+    @PostMapping("/me/otp/start")
+    public ResponseEntity<?> startOtpReissue(@RequestBody AuthDto.OtpReissueStartRequest request,
+                                             HttpSession session, HttpServletRequest httpRequest) {
+        AuthDto.LoginSuccessResponse me = getOperator(session);
+        try {
+            return ResponseEntity.ok(authService.startOtpReissue(me.getUsername(), request, httpRequest));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.LOCKED).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    /** OTP 재발급 확인: 새 앱의 6자리가 맞을 때만 교체 */
+    @PostMapping("/me/otp/confirm")
+    public ResponseEntity<?> confirmOtpReissue(@RequestBody AuthDto.OtpCodeRequest request,
+                                               HttpSession session, HttpServletRequest httpRequest) {
+        AuthDto.LoginSuccessResponse me = getOperator(session);
+        try {
+            authService.confirmOtpReissue(me.getUsername(), request.getOtpCode(), httpRequest);
+            return ResponseEntity.ok(Map.of("success", true, "message", "새 OTP 를 등록했습니다."));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.GONE).body(Map.of("message", e.getMessage()));
+        }
+    }
+
     /**
      * 최고 관리자의 계정 잠금 해제 (Unlock)
      */
@@ -169,20 +220,31 @@ public class AuthController {
     }
 
     /**
-     * 비밀번호 재설정 (최고 관리자 전용)
+     * 임시 비밀번호 발급 (최고 관리자 전용, 본인 제외). 값은 이 응답에서 한 번만 보여준다.
      */
     @PostMapping("/users/{userId}/reset-password")
-    public ResponseEntity<?> resetPassword(@PathVariable("userId") Long userId,
-                                           @RequestBody Map<String, String> body,
-                                           HttpSession session) {
+    public ResponseEntity<?> issueTemporaryPassword(@PathVariable("userId") Long userId, HttpSession session) {
         AuthDto.LoginSuccessResponse operator = getOperator(session);
-        String newPassword = body != null ? body.get("newPassword") : null;
-        if (newPassword == null || newPassword.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("message", "새 비밀번호를 입력해주세요."));
-        }
         try {
-            authService.resetPassword(userId, newPassword, operator.getUsername());
-            return ResponseEntity.ok(Map.of("success", true, "message", "비밀번호가 성공적으로 재설정되었습니다."));
+            String temporary = authService.issueTemporaryPassword(userId, operator.getUsername());
+            return ResponseEntity.ok(Map.of("success", true, "temporaryPassword", temporary,
+                    "message", "임시 비밀번호를 발급했습니다. 24시간 안에 로그인해 비밀번호를 바꿔야 합니다."));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    /**
+     * OTP 초기화 (최고 관리자 전용, 본인 제외). 대상은 다음 로그인 때 QR 로 다시 등록한다.
+     */
+    @PostMapping("/users/{userId}/reset-otp")
+    public ResponseEntity<?> resetOtp(@PathVariable("userId") Long userId, HttpSession session) {
+        AuthDto.LoginSuccessResponse operator = getOperator(session);
+        try {
+            authService.resetOtp(userId, operator.getUsername());
+            return ResponseEntity.ok(Map.of("success", true, "message", "OTP 등록을 초기화했습니다. 다음 로그인 때 다시 등록합니다."));
         } catch (SecurityException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
         } catch (IllegalArgumentException e) {

@@ -234,6 +234,8 @@ import {
   ProjectSummary,
   DeletionPreview,
   ProjectMember,
+  MyProfile,
+  OtpReissueStart,
 } from '../types';
 
 export async function loginStep1(username: string, password: string) {
@@ -362,17 +364,64 @@ export async function deleteUser(userId: number): Promise<void> {
   }
 }
 
-export async function resetUserPassword(userId: number, newPassword: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/auth/users/${userId}/reset-password`, {
+/** 계정이 잠기거나(423) 로그인 세션이 끊기면(401) 앱이 로그인 화면으로 돌아가도록 알린다 */
+export const SESSION_ENDED_EVENT = 'daram:session-ended';
+
+function notifySessionEndedIfNeeded(status: number, message: string) {
+  if (status === 401 || status === 423) {
+    window.dispatchEvent(new CustomEvent<string>(SESSION_ENDED_EVENT, {
+      detail: status === 401 ? '로그인 세션이 끊겼습니다. 다시 로그인하세요.' : message,
+    }));
+  }
+}
+
+async function postJson<T>(path: string, body: unknown, fallback: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify({ newPassword }),
+    body: JSON.stringify(body ?? {}),
   });
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: '비밀번호 재설정 실패' }));
-    throw new Error(err.message || '비밀번호 재설정 실패');
+    const message = data?.message || fallback;
+    notifySessionEndedIfNeeded(res.status, message);
+    throw new Error(message);
   }
+  return data as T;
+}
+
+/** 임시 비밀번호 발급 (최고 관리자). 값은 이 응답에서만 볼 수 있다. */
+export async function issueTemporaryPassword(userId: number): Promise<string> {
+  const data = await postJson<{ temporaryPassword: string }>(
+    `/auth/users/${userId}/reset-password`, {}, '임시 비밀번호 발급 실패');
+  return data.temporaryPassword;
+}
+
+/** OTP 초기화 (최고 관리자). 대상은 다음 로그인 때 QR 로 다시 등록한다. */
+export async function resetUserOtp(userId: number): Promise<void> {
+  await postJson(`/auth/users/${userId}/reset-otp`, {}, 'OTP 초기화 실패');
+}
+
+export async function fetchMyProfile(): Promise<MyProfile> {
+  const res = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+  if (!res.ok) {
+    notifySessionEndedIfNeeded(res.status, '내 정보를 불러오지 못했습니다.');
+    throw new Error('내 정보를 불러오지 못했습니다.');
+  }
+  return res.json();
+}
+
+export async function changeMyPassword(currentPassword: string, newPassword: string): Promise<void> {
+  await postJson('/auth/me/password', { currentPassword, newPassword }, '비밀번호 변경 실패');
+}
+
+export async function startOtpReissue(currentPassword: string, otpCode: string): Promise<OtpReissueStart> {
+  return postJson<OtpReissueStart>('/auth/me/otp/start', { currentPassword, otpCode }, 'OTP 재발급을 시작하지 못했습니다.');
+}
+
+export async function confirmOtpReissue(otpCode: string): Promise<void> {
+  await postJson('/auth/me/otp/confirm', { otpCode }, '새 OTP 확인 실패');
 }
 
 export async function fetchPageAccessLogs(page = 0, size = 30): Promise<PageAccessLog[]> {
