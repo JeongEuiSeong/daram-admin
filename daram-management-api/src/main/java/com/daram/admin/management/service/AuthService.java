@@ -79,6 +79,9 @@ public class AuthService {
         }
 
         Instant lastActivity = user.getLastLoginAt() != null ? user.getLastLoginAt() : user.getCreatedAt();
+        if (user.getReactivatedAt() != null && (lastActivity == null || user.getReactivatedAt().isAfter(lastActivity))) {
+            lastActivity = user.getReactivatedAt();
+        }
         if (lastActivity != null) {
             if (Duration.between(lastActivity, Instant.now(clock)).compareTo(DORMANT_AFTER) >= 0) {
                 user.setStatus(UserStatus.DORMANT);
@@ -289,6 +292,8 @@ public class AuthService {
         targetUser.setStatus(UserStatus.ACTIVE);
         targetUser.setFailedLoginAttempts(0);
         targetUser.setLockedAt(null);
+        // 해제 직후 오래된 마지막 로그인 시각 때문에 다시 휴면이 되지 않도록 해제 시각부터 다시 센다
+        targetUser.setReactivatedAt(Instant.now(clock));
         userRepository.save(targetUser);
 
         auditLogService.logWithContext("UNLOCK_USER", "User", String.valueOf(targetUserId), operatorUsername,
@@ -762,7 +767,22 @@ public class AuthService {
 
         verifyCurrentPassword(user, request.getCurrentPassword(), clientIp, userAgent, "OTP_REISSUE");
         if (!verifyOtpForReauth(username, request.getOtpCode())) {
-            throw new IllegalArgumentException("현재 OTP 번호가 올바르지 않습니다.");
+            // OTP 오류도 로그인 실패 횟수에 합산한다. 아니면 비밀번호를 아는 세션 탈취자가 OTP 를 무제한 추측해 자기 OTP 를 등록할 수 있다
+            int attempts = user.getFailedLoginAttempts() + 1;
+            user.setFailedLoginAttempts(attempts);
+            if (attempts >= 5) {
+                user.setStatus(UserStatus.LOCKED);
+                user.setLockedAt(Instant.now(clock));
+                userRepository.save(user);
+                sessionControlManager.forceExpireUser(username);
+                auditLogService.logWithContext("OTP_REISSUE_LOCKED", "User", username, username,
+                        "Account locked due to 5 wrong OTP codes during OTP reissue", clientIp, userAgent, null, null, null, 403, null, null);
+                throw new IllegalStateException("OTP 5회 연속 오류로 계정이 잠겼습니다. 최고 관리자에게 해제를 요청하세요.");
+            }
+            userRepository.save(user);
+            auditLogService.logWithContext("OTP_REISSUE_FAILED_OTP", "User", username, username,
+                    "Wrong OTP during reissue: " + attempts + "/5", clientIp, userAgent, null, null, null, 401, null, null);
+            throw new IllegalArgumentException(String.format("현재 OTP 번호가 올바르지 않습니다. (연속 실패: %d/5회)", attempts));
         }
 
         String newSecret = TotpUtil.generateSecretKey();

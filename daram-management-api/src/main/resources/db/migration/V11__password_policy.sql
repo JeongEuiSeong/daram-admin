@@ -11,6 +11,8 @@ CREATE INDEX idx_password_history_user ON password_history (user_id, created_at 
 
 ALTER TABLE users ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users ADD COLUMN temp_password_expires_at TIMESTAMP;
+-- 최고관리자가 잠금·휴면을 해제한 시각. 휴면 판정은 이 시각 이후부터 다시 센다
+ALTER TABLE users ADD COLUMN reactivated_at TIMESTAMP;
 
 -- 기존 계정의 현재 비밀번호를 첫 이력으로 넣는다
 INSERT INTO password_history (user_id, password_hash, created_at)

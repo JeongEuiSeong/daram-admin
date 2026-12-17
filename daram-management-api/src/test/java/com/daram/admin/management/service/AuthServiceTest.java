@@ -76,6 +76,7 @@ class AuthServiceTest {
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(userRepository.findByUsername("admin").orElseThrow().getStatus()).isEqualTo(UserStatus.LOCKED);
+        assertThat(request.getSession(false)).as("잠기면 로그인 세션도 끊겨야 한다").isNull();
     }
 
     @Test
@@ -316,6 +317,53 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.confirmOtpReissue("admin", newCode, request))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("다시");
+    }
+
+    @Test
+    @DisplayName("휴면 해제 후에는 오래된 마지막 로그인 시각 때문에 다시 휴면이 되지 않는다")
+    void unlockDormantThenLoginSucceeds() {
+        UserEntity dormant = userRepository.findByUsername("dormant_user").orElseThrow();
+        assertThat(dormant.getStatus()).isEqualTo(UserStatus.DORMANT);
+
+        authService.unlockUser(dormant.getId(), "admin");
+
+        AuthDto.Step1Response step1 = authService.loginStep1(
+                new AuthDto.LoginRequest("dormant_user", "Dormant2026!#"), new MockHttpServletRequest());
+        assertThat(step1.getStep()).startsWith("REQUIRE_OTP");
+    }
+
+    @Test
+    @DisplayName("한 번도 로그인하지 않고 휴면된 계정도 해제하면 로그인할 수 있다")
+    void unlockNeverLoggedInDormantThenLoginSucceeds() {
+        UserEntity user = userRepository.findByUsername("viewer1").orElseThrow();
+        user.setLastLoginAt(null);
+        user.setCreatedAt(Instant.now().minus(120, ChronoUnit.DAYS));
+        user.setStatus(UserStatus.DORMANT);
+        userRepository.save(user);
+
+        authService.unlockUser(user.getId(), "admin");
+
+        AuthDto.Step1Response step1 = authService.loginStep1(
+                new AuthDto.LoginRequest("viewer1", "Viewer2026!#"), new MockHttpServletRequest());
+        assertThat(step1.getStep()).startsWith("REQUIRE_OTP");
+    }
+
+    @Test
+    @DisplayName("OTP 재발급 시작: 현재 OTP 를 5번 틀리면 계정을 잠그고 세션을 끊는다")
+    void otpReissueLocksAfterFiveWrongOtp() {
+        MockHttpServletRequest request = loggedInAdmin();
+        forgetLastOtp("admin");
+        for (int i = 0; i < 4; i++) {
+            assertThatThrownBy(() -> authService.startOtpReissue("admin",
+                    new AuthDto.OtpReissueStartRequest(ADMIN_PW, "000000"), request))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> authService.startOtpReissue("admin",
+                new AuthDto.OtpReissueStartRequest(ADMIN_PW, "000000"), request))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getStatus()).isEqualTo(UserStatus.LOCKED);
+        assertThat(request.getSession(false)).isNull();
     }
 
     @Test

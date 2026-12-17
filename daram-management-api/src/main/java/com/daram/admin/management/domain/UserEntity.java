@@ -83,6 +83,10 @@ public class UserEntity {
     @Column(name = "temp_password_expires_at")
     private Instant tempPasswordExpiresAt;
 
+    /** 최고관리자가 잠금·휴면을 해제한 시각 (휴면 판정 기준에 포함) */
+    @Column(name = "reactivated_at")
+    private Instant reactivatedAt;
+
     @Column(name = "created_at", nullable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
