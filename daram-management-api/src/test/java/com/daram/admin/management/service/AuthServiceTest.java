@@ -367,6 +367,50 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("내 비밀번호 변경: 현재 비밀번호가 맞으면 새 비밀번호가 거부돼도 실패 횟수를 초기화한다")
+    void changePasswordResetsFailuresWhenCurrentCorrect() {
+        MockHttpServletRequest request = loggedInAdmin();
+        assertThatThrownBy(() -> authService.changeMyPassword("admin",
+                new AuthDto.ChangePasswordRequest("WrongCurrent1!", "FreshSecret2026!#"), request))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getFailedLoginAttempts()).isEqualTo(1);
+
+        assertThatThrownBy(() -> authService.changeMyPassword("admin",
+                new AuthDto.ChangePasswordRequest(ADMIN_PW, ADMIN_PW), request))
+                .hasMessageContaining("최근 사용한");
+
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getFailedLoginAttempts()).isZero();
+    }
+
+    @Test
+    @DisplayName("OTP 재발급 시작: 비밀번호와 OTP 가 모두 맞으면 실패 횟수를 초기화한다")
+    void otpReissueResetsFailuresWhenBothCorrect() {
+        MockHttpServletRequest request = loggedInAdmin();
+        forgetLastOtp("admin");
+        assertThatThrownBy(() -> authService.startOtpReissue("admin",
+                new AuthDto.OtpReissueStartRequest("WrongCurrent1!", currentOtp("admin")), request))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getFailedLoginAttempts()).isEqualTo(1);
+
+        authService.startOtpReissue("admin", new AuthDto.OtpReissueStartRequest(ADMIN_PW, currentOtp("admin")), request);
+
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getFailedLoginAttempts()).isZero();
+    }
+
+    @Test
+    @DisplayName("OTP 재발급 시작: 비밀번호만 맞고 OTP 가 틀리면 초기화하지 않는다 (OTP 무제한 추측 방지)")
+    void otpReissueKeepsFailuresWhenOnlyPasswordCorrect() {
+        MockHttpServletRequest request = loggedInAdmin();
+        forgetLastOtp("admin");
+        for (int i = 1; i <= 3; i++) {
+            assertThatThrownBy(() -> authService.startOtpReissue("admin",
+                    new AuthDto.OtpReissueStartRequest(ADMIN_PW, "000000"), request))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getFailedLoginAttempts()).isEqualTo(3);
+    }
+
+    @Test
     @DisplayName("계정 생성 시 첫 비밀번호를 이력에 남긴다")
     void createUserRecordsHistory() {
         AuthDto.CreateUserRequest req = new AuthDto.CreateUserRequest();

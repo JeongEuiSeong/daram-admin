@@ -35,11 +35,15 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
   const loadProfile = () => fetchMyProfile().then(setProfile).catch((e) => setError(e.message));
   useEffect(() => { loadProfile(); }, []);
 
+  // QR 을 찍는 중에는 바깥 클릭·Esc 로 닫히지 않게 한다 (취소 버튼으로만 닫음)
+  const lockedOpen = view === 'otp-scan';
+  const requestClose = () => { if (!lockedOpen) onClose(); };
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !lockedOpen) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, lockedOpen]);
 
   const go = (v: View) => {
     setError(null);
@@ -103,12 +107,14 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={requestClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="my-account-title"
         className="w-full max-w-md bg-white rounded-2xl shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <h2 id="my-account-title" className="font-bold text-slate-900">내 정보</h2>
-          <button onClick={onClose} aria-label="닫기" className="p-1 text-slate-400 hover:text-slate-700 rounded">
+          <button onClick={requestClose} disabled={lockedOpen} aria-label="닫기"
+            title={lockedOpen ? '등록을 마치거나 취소를 누르세요' : '닫기'}
+            className="p-1 text-slate-400 hover:text-slate-700 rounded disabled:opacity-30 disabled:cursor-not-allowed">
             <X size={18} />
           </button>
         </div>

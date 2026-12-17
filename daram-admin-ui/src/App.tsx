@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AuthSessionUser, EnvironmentType, Project } from './types';
-import { fetchProjects, fetchSession, fetchSessionResult, logout, logPageAccess } from './api/client';
+import { fetchProjects, fetchSession, fetchSessionResult, logout, logPageAccess, SESSION_ENDED_EVENT } from './api/client';
 import { Sidebar } from './components/Sidebar';
 import { NAV_ITEMS, NavTab, SIDEBAR_COLLAPSED_KEY, initialSidebarCollapsed } from './navigation';
 import { Header } from './components/Header';
@@ -30,6 +30,7 @@ const MENU_CODE_MAP = Object.fromEntries(NAV_ITEMS.map((item) => [item.id, item.
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<AuthSessionUser | null>(null);
   const [showMyAccount, setShowMyAccount] = useState(false);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -57,6 +58,17 @@ export const App: React.FC = () => {
       // 저장 실패는 무시 (이번 접속에서만 적용)
     }
   };
+
+  // 비밀번호 변경·OTP 재발급 중 계정이 잠기거나(423) 세션이 끊기면(401) 로그인 화면으로 돌아간다
+  useEffect(() => {
+    const onSessionEnded = (e: Event) => {
+      setShowMyAccount(false);
+      setLoginNotice((e as CustomEvent<string>).detail);
+      setCurrentUser(null);
+    };
+    window.addEventListener(SESSION_ENDED_EVENT, onSessionEnded);
+    return () => window.removeEventListener(SESSION_ENDED_EVENT, onSessionEnded);
+  }, []);
 
   // 세션 복원 및 확인
   useEffect(() => {
@@ -133,7 +145,8 @@ export const App: React.FC = () => {
 
   // 비로그인 상태 -> 금융권 2FA 로그인 화면 렌더링
   if (!currentUser) {
-    return <LoginPage onLoginSuccess={(user) => {
+    return <LoginPage notice={loginNotice} onLoginSuccess={(user) => {
+      setLoginNotice(null);
       setCurrentUser(user);
       if (!user.mustChangePassword) {
         handleSelectTab('dashboard');

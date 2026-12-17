@@ -692,6 +692,7 @@ public class AuthService {
         String userAgent = httpRequest.getHeader("User-Agent");
 
         verifyCurrentPassword(user, request.getCurrentPassword(), clientIp, userAgent, "PASSWORD_CHANGE");
+        resetFailedAttempts(user); // 현재 비밀번호가 맞으면 실패 횟수를 초기화 (새 비밀번호가 거부돼도 유지)
 
         String newPassword = request.getNewPassword();
         PasswordValidator.validate(newPassword, username);
@@ -730,6 +731,13 @@ public class AuthService {
         auditLogService.logWithContext(action + "_FAILED_CURRENT_PW", "User", user.getUsername(), user.getUsername(),
                 "Wrong current password: " + attempts + "/5", clientIp, userAgent, null, null, null, 401, null, null);
         throw new IllegalArgumentException(String.format("현재 비밀번호가 올바르지 않습니다. (연속 실패: %d/5회)", attempts));
+    }
+
+    private void resetFailedAttempts(UserEntity user) {
+        if (user.getFailedLoginAttempts() != 0) {
+            user.setFailedLoginAttempts(0);
+            userRepository.save(user);
+        }
     }
 
     /** 새 비밀번호 해시를 저장하고 이력에 남긴다. temporary 면 다음 로그인 때 변경을 강제한다(24시간 유효). */
@@ -784,6 +792,9 @@ public class AuthService {
                     "Wrong OTP during reissue: " + attempts + "/5", clientIp, userAgent, null, null, null, 401, null, null);
             throw new IllegalArgumentException(String.format("현재 OTP 번호가 올바르지 않습니다. (연속 실패: %d/5회)", attempts));
         }
+
+        // 비밀번호와 OTP 가 모두 맞을 때만 초기화한다. 비밀번호만 맞아도 초기화하면 OTP 오류가 5회에 닿지 않아 무제한 추측이 가능해진다
+        resetFailedAttempts(user);
 
         String newSecret = TotpUtil.generateSecretKey();
         HttpSession session = httpRequest.getSession();

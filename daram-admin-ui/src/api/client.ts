@@ -364,6 +364,17 @@ export async function deleteUser(userId: number): Promise<void> {
   }
 }
 
+/** 계정이 잠기거나(423) 로그인 세션이 끊기면(401) 앱이 로그인 화면으로 돌아가도록 알린다 */
+export const SESSION_ENDED_EVENT = 'daram:session-ended';
+
+function notifySessionEndedIfNeeded(status: number, message: string) {
+  if (status === 401 || status === 423) {
+    window.dispatchEvent(new CustomEvent<string>(SESSION_ENDED_EVENT, {
+      detail: status === 401 ? '로그인 세션이 끊겼습니다. 다시 로그인하세요.' : message,
+    }));
+  }
+}
+
 async function postJson<T>(path: string, body: unknown, fallback: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
@@ -373,7 +384,9 @@ async function postJson<T>(path: string, body: unknown, fallback: string): Promi
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.message || fallback);
+    const message = data?.message || fallback;
+    notifySessionEndedIfNeeded(res.status, message);
+    throw new Error(message);
   }
   return data as T;
 }
@@ -393,6 +406,7 @@ export async function resetUserOtp(userId: number): Promise<void> {
 export async function fetchMyProfile(): Promise<MyProfile> {
   const res = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
   if (!res.ok) {
+    notifySessionEndedIfNeeded(res.status, '내 정보를 불러오지 못했습니다.');
     throw new Error('내 정보를 불러오지 못했습니다.');
   }
   return res.json();
