@@ -36,6 +36,9 @@ class AuthServiceTest {
     @Autowired
     private com.daram.admin.management.repository.PasswordHistoryRepository passwordHistoryRepository;
 
+    @Autowired
+    private com.daram.admin.management.repository.AuditLogRepository auditLogRepository;
+
     private static final String ADMIN_PW = "DaramMaster2026!#";
 
     /** admin 으로 1·2단계 로그인을 마친 요청(세션 포함)을 돌려준다. */
@@ -139,6 +142,93 @@ class AuthServiceTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("휴면");
         assertThat(userRepository.findByUsername("viewer1").orElseThrow().getStatus()).isEqualTo(UserStatus.DORMANT);
+    }
+
+    @Test
+    @DisplayName("임시 비밀번호: 발급 값으로 로그인되고, 변경 강제·24시간 유효·이력 기록, 감사 로그에는 값이 없다")
+    void issueTemporaryPasswordSetsMustChange() {
+        UserEntity target = userRepository.findByUsername("operator1").orElseThrow();
+
+        String temp = authService.issueTemporaryPassword(target.getId(), "admin");
+
+        UserEntity after = userRepository.findByUsername("operator1").orElseThrow();
+        assertThat(after.getMustChangePassword()).isTrue();
+        assertThat(after.getTempPasswordExpiresAt())
+                .isBetween(Instant.now().plus(23, ChronoUnit.HOURS), Instant.now().plus(25, ChronoUnit.HOURS));
+        assertThat(after.getFailedLoginAttempts()).isZero();
+        assertThatThrownBy(() -> passwordHistoryService.assertNotReused(after, temp))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(auditLogRepository.findAll()).noneMatch(log ->
+                (log.getDetailJson() != null && log.getDetailJson().contains(temp))
+                        || (log.getAfterDiff() != null && log.getAfterDiff().contains(temp)));
+
+        AuthDto.Step1Response step1 = authService.loginStep1(new AuthDto.LoginRequest("operator1", temp), new MockHttpServletRequest());
+        assertThat(step1.getStep()).isEqualTo("REQUIRE_OTP");
+    }
+
+    @Test
+    @DisplayName("임시 비밀번호: 본인 계정에는 발급할 수 없다")
+    void issueTemporaryPasswordRejectsSelf() {
+        Long adminId = userRepository.findByUsername("admin").orElseThrow().getId();
+        assertThatThrownBy(() -> authService.issueTemporaryPassword(adminId, "admin"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("내 정보");
+    }
+
+    @Test
+    @DisplayName("임시 비밀번호: 최고 관리자만 발급할 수 있다")
+    void issueTemporaryPasswordRequiresSuperAdmin() {
+        Long viewerId = userRepository.findByUsername("viewer1").orElseThrow().getId();
+        assertThatThrownBy(() -> authService.issueTemporaryPassword(viewerId, "operator1"))
+                .isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    @DisplayName("임시 비밀번호: 24시간이 지나면 로그인 1단계에서 거부한다")
+    void expiredTemporaryPasswordRejected() {
+        UserEntity target = userRepository.findByUsername("operator1").orElseThrow();
+        String temp = authService.issueTemporaryPassword(target.getId(), "admin");
+        UserEntity after = userRepository.findByUsername("operator1").orElseThrow();
+        after.setTempPasswordExpiresAt(Instant.now().minus(1, ChronoUnit.MINUTES));
+        userRepository.save(after);
+
+        assertThatThrownBy(() -> authService.loginStep1(new AuthDto.LoginRequest("operator1", temp), new MockHttpServletRequest()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("재발급");
+    }
+
+    @Test
+    @DisplayName("임시 비밀번호: 로그인을 마치면 세션에 변경 강제 표시가 붙는다")
+    void loginWithTemporaryPasswordFlagsSession() {
+        UserEntity target = userRepository.findByUsername("operator1").orElseThrow();
+        String temp = authService.issueTemporaryPassword(target.getId(), "admin");
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        authService.loginStep1(new AuthDto.LoginRequest("operator1", temp), request);
+
+        AuthDto.LoginSuccessResponse res = authService.verifyOtpAndCompleteLogin(
+                new AuthDto.TotpVerifyRequest("operator1", currentOtp("operator1")), request);
+
+        assertThat(res.isMustChangePassword()).isTrue();
+    }
+
+    @Test
+    @DisplayName("관리자 OTP 초기화: 대상의 OTP 등록을 지워 다음 로그인 때 QR 등록으로 보낸다. 본인은 불가")
+    void resetOtpClearsSecret() {
+        UserEntity target = userRepository.findByUsername("operator1").orElseThrow();
+
+        authService.resetOtp(target.getId(), "admin");
+
+        assertThat(userRepository.findByUsername("operator1").orElseThrow().getOtpSecret()).isNull();
+        AuthDto.Step1Response step1 = authService.loginStep1(
+                new AuthDto.LoginRequest("operator1", "Operator2026!#"), new MockHttpServletRequest());
+        assertThat(step1.getStep()).isEqualTo("REQUIRE_OTP_SETUP");
+
+        Long adminId = userRepository.findByUsername("admin").orElseThrow().getId();
+        assertThatThrownBy(() -> authService.resetOtp(adminId, "admin"))
+                .isInstanceOf(IllegalArgumentException.class);
+        Long viewerId = userRepository.findByUsername("viewer1").orElseThrow().getId();
+        assertThatThrownBy(() -> authService.resetOtp(viewerId, "operator1"))
+                .isInstanceOf(SecurityException.class);
     }
 
     @Test

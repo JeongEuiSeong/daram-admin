@@ -63,6 +63,13 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             "/api/v1/auth/me/**", Set.of("POST")
     );
 
+    /** 임시 비밀번호로 로그인한 세션이 쓸 수 있는 경로 → 메서드 (그 외는 403 PASSWORD_CHANGE_REQUIRED) */
+    private static final Map<String, Set<String>> PASSWORD_CHANGE_ALLOWLIST = Map.of(
+            "/api/v1/auth/logout", Set.of("GET", "POST"),
+            "/api/v1/auth/me", Set.of("GET"),
+            "/api/v1/auth/me/password", Set.of("POST")
+    );
+
     private static final List<String> PUBLIC_PATHS = List.of(
             "/api/v1/auth/login/**",
             "/api/v1/auth/totp/**",
@@ -107,6 +114,13 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
                     "error", "UNAUTHORIZED",
                     "message", "로그인이 필요하거나 세션(15분 유휴)이 만료되었습니다."
             )));
+            return false;
+        }
+
+        // 임시 비밀번호로 로그인한 세션: 비밀번호를 바꾸기 전에는 역할과 관계없이 변경 관련 경로만 허용
+        if (user.isMustChangePassword() && !isAllowed(PASSWORD_CHANGE_ALLOWLIST, uri, method)) {
+            writeError(response, HttpStatus.FORBIDDEN, "PASSWORD_CHANGE_REQUIRED",
+                    "임시 비밀번호로 로그인했습니다. 비밀번호를 먼저 변경하세요.");
             return false;
         }
 
@@ -203,6 +217,15 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
 
         writeError(response, HttpStatus.FORBIDDEN, "FORBIDDEN",
                 "접근 권한이 없습니다. (해당 프로젝트 또는 API에 대한 권한이 없습니다.)");
+        return false;
+    }
+
+    private boolean isAllowed(Map<String, Set<String>> allowlist, String uri, String method) {
+        for (Map.Entry<String, Set<String>> e : allowlist.entrySet()) {
+            if (pathMatcher.match(e.getKey(), uri) && e.getValue().contains(method.toUpperCase())) {
+                return true;
+            }
+        }
         return false;
     }
 

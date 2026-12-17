@@ -7,6 +7,7 @@ import com.daram.admin.management.dto.AuthDto;
 import com.daram.admin.management.repository.*;
 import com.daram.admin.management.security.policy.PasswordHistoryService;
 import com.daram.admin.management.security.policy.PasswordValidator;
+import com.daram.admin.management.security.policy.TemporaryPasswordGenerator;
 import com.daram.admin.management.security.project.ProjectAccessService;
 import com.daram.admin.management.security.session.SessionControlManager;
 import com.daram.admin.management.security.totp.TotpUtil;
@@ -43,6 +44,7 @@ public class AuthService {
     private final AuditLogService auditLogService;
     private final Clock clock;
     private final PasswordHistoryService passwordHistoryService;
+    private final TemporaryPasswordGenerator temporaryPasswordGenerator;
 
     /** 휴면 전환 기준 (마지막 로그인, 없으면 계정 생성일부터) */
     static final Duration DORMANT_AFTER = Duration.ofDays(90);
@@ -105,6 +107,14 @@ public class AuthService {
             auditLogService.logWithContext("LOGIN_FAILED_PW", "User", username, username,
                     "Failed password attempt: " + attempts + "/5", clientIp, userAgent, null, null, null, 401, null, null);
             throw new IllegalArgumentException(String.format("비밀번호가 올바르지 않습니다. (연속 실패: %d/5회)", attempts));
+        }
+
+        // 임시 비밀번호는 24시간 안에만 쓸 수 있다 (비밀번호가 맞을 때만 알려준다)
+        if (Boolean.TRUE.equals(user.getMustChangePassword()) && user.getTempPasswordExpiresAt() != null
+                && Instant.now(clock).isAfter(user.getTempPasswordExpiresAt())) {
+            auditLogService.logWithContext("LOGIN_BLOCKED_TEMP_PW_EXPIRED", "User", username, username,
+                    "Expired temporary password", clientIp, userAgent, null, null, null, 403, null, null);
+            throw new IllegalStateException("임시 비밀번호의 유효 시간(24시간)이 지났습니다. 최고 관리자에게 재발급을 요청하세요.");
         }
 
         // 4. 1단계 통과 -> 세션에 1차 인증 완료 사용자명 임시 보관
@@ -594,30 +604,60 @@ public class AuthService {
                 "/api/v1/auth/users/" + userId, 200, "{\"username\":\"" + targetUser.getUsername() + "\"}", null);
     }
 
+    /**
+     * 임시 비밀번호 발급 (최고 관리자 전용, 본인 제외). 서버가 만든 값을 한 번만 돌려주고 해시만 저장한다.
+     * 대상은 24시간 안에 이 값으로 로그인해 비밀번호를 바꿔야 하며, 기존 세션은 즉시 끊긴다.
+     * 잠김·휴면 상태는 바꾸지 않는다(해제는 별도 기능).
+     */
     @Transactional
-    public void resetPassword(Long userId, String newPassword, String operatorUsername) {
+    public String issueTemporaryPassword(Long userId, String operatorUsername) {
+        UserEntity targetUser = requireOtherUserBySuperAdmin(userId, operatorUsername, "임시 비밀번호 발급");
+
+        String temporary;
+        do {
+            temporary = temporaryPasswordGenerator.generate();
+        } while (temporary.toLowerCase().contains(targetUser.getUsername().toLowerCase()));
+        passwordHistoryService.assertNotReused(targetUser, temporary);
+
+        applyNewPassword(targetUser, passwordEncoder.encode(temporary), true);
+        sessionControlManager.forceExpireUser(targetUser.getUsername());
+
+        auditLogService.logWithContext("ISSUE_TEMP_PASSWORD", "User", String.valueOf(userId), operatorUsername,
+                "Temporary password issued for user '" + targetUser.getUsername() + "' (valid 24h, change required)",
+                null, null, null, "POST", "/api/v1/auth/users/" + userId + "/reset-password", 200, null, null);
+        return temporary;
+    }
+
+    /**
+     * 관리자 OTP 초기화 (최고 관리자 전용, 본인 제외). 휴대폰 분실 등으로 OTP 를 쓸 수 없는 사용자를 위해
+     * 등록된 시크릿을 지운다. 다음 로그인 때 최초 등록 흐름(QR)으로 다시 등록한다.
+     */
+    @Transactional
+    public void resetOtp(Long userId, String operatorUsername) {
+        UserEntity targetUser = requireOtherUserBySuperAdmin(userId, operatorUsername, "OTP 초기화");
+        targetUser.setOtpSecret(null);
+        targetUser.setLastOtpCode(null);
+        targetUser.setLastOtpAt(null);
+        userRepository.save(targetUser);
+        sessionControlManager.forceExpireUser(targetUser.getUsername());
+
+        auditLogService.logWithContext("RESET_OTP", "User", String.valueOf(userId), operatorUsername,
+                "OTP registration cleared for user '" + targetUser.getUsername() + "'",
+                null, null, null, "POST", "/api/v1/auth/users/" + userId + "/reset-otp", 200, null, null);
+    }
+
+    private UserEntity requireOtherUserBySuperAdmin(Long userId, String operatorUsername, String actionLabel) {
         UserEntity operator = userRepository.findByUsername(operatorUsername)
                 .orElseThrow(() -> new IllegalArgumentException("관리자를 찾을 수 없습니다."));
-
         if (operator.getRole() != RoleType.SUPER_ADMIN) {
-            throw new SecurityException("비밀번호 초기화는 최고 관리자(SUPER_ADMIN)만 수행할 수 있습니다.");
+            throw new SecurityException(actionLabel + "는 최고 관리자(SUPER_ADMIN)만 수행할 수 있습니다.");
         }
-
         UserEntity targetUser = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("대상 사용자를 찾을 수 없습니다."));
-
-        PasswordValidator.validate(newPassword, targetUser.getUsername());
-
-        targetUser.setPasswordHash(passwordEncoder.encode(newPassword));
-        targetUser.setPasswordChangedAt(Instant.now());
-        targetUser.setFailedLoginAttempts(0);
-        userRepository.save(targetUser);
-
-        sessionControlManager.removeSession(targetUser.getUsername());
-
-        auditLogService.logWithContext("RESET_PASSWORD", "User", String.valueOf(userId), operatorUsername,
-                "Password reset for user '" + targetUser.getUsername() + "'", null, null, null, "POST",
-                "/api/v1/auth/users/" + userId + "/reset-password", 200, null, null);
+        if (targetUser.getId().equals(operator.getId())) {
+            throw new IllegalArgumentException("본인 계정은 왼쪽 아래 '내 정보'에서 변경하세요.");
+        }
+        return targetUser;
     }
 
     /** 내 정보 (왼쪽 하단 "내 정보" 팝업) */
