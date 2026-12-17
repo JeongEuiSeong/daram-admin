@@ -5,6 +5,7 @@ import com.daram.admin.management.audit.AuditLogService;
 import com.daram.admin.management.domain.*;
 import com.daram.admin.management.dto.AuthDto;
 import com.daram.admin.management.repository.*;
+import com.daram.admin.management.security.policy.PasswordHistoryService;
 import com.daram.admin.management.security.policy.PasswordValidator;
 import com.daram.admin.management.security.project.ProjectAccessService;
 import com.daram.admin.management.security.session.SessionControlManager;
@@ -41,6 +42,10 @@ public class AuthService {
     private final SessionControlManager sessionControlManager;
     private final AuditLogService auditLogService;
     private final Clock clock;
+    private final PasswordHistoryService passwordHistoryService;
+
+    /** 휴면 전환 기준 (마지막 로그인, 없으면 계정 생성일부터) */
+    static final Duration DORMANT_AFTER = Duration.ofDays(90);
 
     /**
      * 1단계 로그인: ID & PW 검증
@@ -71,9 +76,9 @@ public class AuthService {
             throw new IllegalStateException("90일 동안 로그인하지 않아 계정이 비활성화(휴면)되었습니다. 최고 관리자에게 문의하세요.");
         }
 
-        if (user.getLastLoginAt() != null) {
-            long daysSinceLastLogin = Duration.between(user.getLastLoginAt(), Instant.now()).toDays();
-            if (daysSinceLastLogin >= 90) {
+        Instant lastActivity = user.getLastLoginAt() != null ? user.getLastLoginAt() : user.getCreatedAt();
+        if (lastActivity != null) {
+            if (Duration.between(lastActivity, Instant.now(clock)).compareTo(DORMANT_AFTER) >= 0) {
                 user.setStatus(UserStatus.DORMANT);
                 userRepository.save(user);
                 auditLogService.logWithContext("ACCOUNT_DORMANT_SWITCHED", "User", username, username,
@@ -251,6 +256,7 @@ public class AuthService {
                 .projectRoles(user.getRole() == RoleType.SUPER_ADMIN
                         ? Map.of() : new TreeMap<>(projectAccessService.rolesOf(user.getId())))
                 .lastLoginAt(user.getLastLoginAt())
+                .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
                 .build();
     }
 
@@ -370,6 +376,7 @@ public class AuthService {
                 .build();
 
         UserEntity saved = userRepository.save(newUser);
+        passwordHistoryService.record(saved.getId(), saved.getPasswordHash());
         auditLogService.log("CREATE_USER", "User", saved.getUsername(), operatorUsername,
                 "New user created (role=" + role + ", memberships=" + memberships.size() + ")");
         for (AuthDto.MembershipRequest m : memberships) {
@@ -612,6 +619,90 @@ public class AuthService {
                 "Password reset for user '" + targetUser.getUsername() + "'", null, null, null, "POST",
                 "/api/v1/auth/users/" + userId + "/reset-password", 200, null, null);
     }
+
+    /** 내 정보 (왼쪽 하단 "내 정보" 팝업) */
+    @Transactional(readOnly = true)
+    public AuthDto.MyProfileResponse getMyProfile(String username) {
+        UserEntity user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        return AuthDto.MyProfileResponse.builder()
+                .username(user.getUsername())
+                .email(user.getEmail())
+                .role(user.getRole())
+                .lastLoginAt(user.getLastLoginAt())
+                .passwordChangedAt(user.getPasswordChangedAt())
+                .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
+                .build();
+    }
+
+    /**
+     * 내 비밀번호 변경. 현재 비밀번호를 확인하고(틀리면 로그인 실패 횟수에 합산, 5회 잠금),
+     * 복잡도와 최근 5개 재사용 금지를 검사한다. 성공하면 세션 ID 를 새로 발급하고 임시 비밀번호 상태를 푼다.
+     */
+    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
+    public void changeMyPassword(String username, AuthDto.ChangePasswordRequest request, HttpServletRequest httpRequest) {
+        UserEntity user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        String clientIp = extractClientIp(httpRequest);
+        String userAgent = httpRequest.getHeader("User-Agent");
+
+        verifyCurrentPassword(user, request.getCurrentPassword(), clientIp, userAgent, "PASSWORD_CHANGE");
+
+        String newPassword = request.getNewPassword();
+        PasswordValidator.validate(newPassword, username);
+        passwordHistoryService.assertNotReused(user, newPassword);
+
+        applyNewPassword(user, passwordEncoder.encode(newPassword), false);
+
+        httpRequest.changeSessionId();
+        HttpSession session = httpRequest.getSession();
+        sessionControlManager.registerSession(username, session);
+        session.setAttribute(SESSION_USER_KEY, buildSessionUser(user));
+
+        auditLogService.logWithContext("PASSWORD_CHANGED", "User", username, username,
+                "User changed own password", clientIp, userAgent, null, "POST", "/api/v1/auth/me/password", 200, null, null);
+    }
+
+    /**
+     * 본인 확인용 현재 비밀번호 검사. 틀리면 로그인 실패 횟수를 올리고 5회째 계정을 잠그며 세션을 끊는다.
+     */
+    private void verifyCurrentPassword(UserEntity user, String currentPassword, String clientIp, String userAgent, String action) {
+        if (currentPassword != null && passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            return;
+        }
+        int attempts = user.getFailedLoginAttempts() + 1;
+        user.setFailedLoginAttempts(attempts);
+        if (attempts >= 5) {
+            user.setStatus(UserStatus.LOCKED);
+            user.setLockedAt(Instant.now(clock));
+            userRepository.save(user);
+            sessionControlManager.forceExpireUser(user.getUsername());
+            auditLogService.logWithContext(action + "_LOCKED", "User", user.getUsername(), user.getUsername(),
+                    "Account locked due to 5 wrong current passwords", clientIp, userAgent, null, null, null, 403, null, null);
+            throw new IllegalStateException("현재 비밀번호 5회 연속 오류로 계정이 잠겼습니다. 최고 관리자에게 해제를 요청하세요.");
+        }
+        userRepository.save(user);
+        auditLogService.logWithContext(action + "_FAILED_CURRENT_PW", "User", user.getUsername(), user.getUsername(),
+                "Wrong current password: " + attempts + "/5", clientIp, userAgent, null, null, null, 401, null, null);
+        throw new IllegalArgumentException(String.format("현재 비밀번호가 올바르지 않습니다. (연속 실패: %d/5회)", attempts));
+    }
+
+    /** 새 비밀번호 해시를 저장하고 이력에 남긴다. temporary 면 다음 로그인 때 변경을 강제한다(24시간 유효). */
+    private void applyNewPassword(UserEntity user, String passwordHash, boolean temporary) {
+        Instant now = Instant.now(clock);
+        // 이력이 없던 계정(마이그레이션 이후 이력 없이 만들어진 계정)은 바꾸기 전 비밀번호도 이력에 남긴다
+        passwordHistoryService.recordIfAbsent(user.getId(), user.getPasswordHash());
+        user.setPasswordHash(passwordHash);
+        user.setPasswordChangedAt(now);
+        user.setFailedLoginAttempts(0);
+        user.setMustChangePassword(temporary);
+        user.setTempPasswordExpiresAt(temporary ? now.plus(TEMP_PASSWORD_VALIDITY) : null);
+        userRepository.save(user);
+        passwordHistoryService.record(user.getId(), passwordHash);
+    }
+
+    /** 임시 비밀번호 유효 시간 */
+    static final Duration TEMP_PASSWORD_VALIDITY = Duration.ofHours(24);
 
     private String extractClientIp(HttpServletRequest request) {
         String xf = request.getHeader("X-Forwarded-For");

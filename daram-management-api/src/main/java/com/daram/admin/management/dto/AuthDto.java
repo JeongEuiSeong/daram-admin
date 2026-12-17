@@ -57,6 +57,29 @@ public class AuthDto {
         /** 프로젝트별 역할 (ACTIVE 프로젝트만). SUPER_ADMIN은 빈 맵 — role 로 전체 권한을 판단한다. */
         private Map<String, ProjectRole> projectRoles;
         private Instant lastLoginAt;
+        /** 임시 비밀번호로 로그인함: 비밀번호를 바꾸기 전까지 다른 기능 사용 불가 */
+        private boolean mustChangePassword;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ChangePasswordRequest {
+        private String currentPassword;
+        private String newPassword;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class MyProfileResponse {
+        private String username;
+        private String email;
+        private RoleType role;
+        private Instant lastLoginAt;
+        private Instant passwordChangedAt;
+        private boolean mustChangePassword;
     }
 
     @Data

@@ -30,6 +30,130 @@ class AuthServiceTest {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private com.daram.admin.management.security.policy.PasswordHistoryService passwordHistoryService;
+
+    @Autowired
+    private com.daram.admin.management.repository.PasswordHistoryRepository passwordHistoryRepository;
+
+    private static final String ADMIN_PW = "DaramMaster2026!#";
+
+    /** admin 으로 1·2단계 로그인을 마친 요청(세션 포함)을 돌려준다. */
+    private MockHttpServletRequest loggedInAdmin() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        authService.loginStep1(new AuthDto.LoginRequest("admin", ADMIN_PW), request);
+        authService.verifyOtpAndCompleteLogin(new AuthDto.TotpVerifyRequest("admin", currentOtp("admin")), request);
+        return request;
+    }
+
+    @Test
+    @DisplayName("내 비밀번호 변경: 현재 비밀번호가 틀리면 거부하고 로그인 실패 횟수에 더한다")
+    void changePasswordRequiresCurrentPassword() {
+        MockHttpServletRequest request = loggedInAdmin();
+
+        assertThatThrownBy(() -> authService.changeMyPassword("admin",
+                new AuthDto.ChangePasswordRequest("WrongCurrent1!", "FreshSecret2026!#"), request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("현재 비밀번호");
+
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getFailedLoginAttempts()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("내 비밀번호 변경: 현재 비밀번호를 5번 틀리면 계정을 잠근다")
+    void changePasswordLocksAfterFiveWrongCurrent() {
+        MockHttpServletRequest request = loggedInAdmin();
+        for (int i = 0; i < 4; i++) {
+            assertThatThrownBy(() -> authService.changeMyPassword("admin",
+                    new AuthDto.ChangePasswordRequest("WrongCurrent1!", "FreshSecret2026!#"), request))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> authService.changeMyPassword("admin",
+                new AuthDto.ChangePasswordRequest("WrongCurrent1!", "FreshSecret2026!#"), request))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getStatus()).isEqualTo(UserStatus.LOCKED);
+    }
+
+    @Test
+    @DisplayName("내 비밀번호 변경: 지금 쓰는 비밀번호로는 바꿀 수 없다 (최근 5개 금지)")
+    void changePasswordRejectsRecentPassword() {
+        MockHttpServletRequest request = loggedInAdmin();
+
+        assertThatThrownBy(() -> authService.changeMyPassword("admin",
+                new AuthDto.ChangePasswordRequest(ADMIN_PW, ADMIN_PW), request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("최근 사용한");
+    }
+
+    @Test
+    @DisplayName("내 비밀번호 변경: 성공하면 해시·변경일·이력·세션 ID 가 바뀌고 강제 변경 상태가 풀린다")
+    void changePasswordSucceeds() {
+        MockHttpServletRequest request = loggedInAdmin();
+        UserEntity before = userRepository.findByUsername("admin").orElseThrow();
+        before.setMustChangePassword(true);
+        userRepository.save(before);
+        String oldHash = before.getPasswordHash();
+        Instant oldChangedAt = before.getPasswordChangedAt();
+        long historyBefore = passwordHistoryRepository.countByUserId(before.getId());
+        String sessionBefore = request.getSession().getId();
+
+        authService.changeMyPassword("admin", new AuthDto.ChangePasswordRequest(ADMIN_PW, "FreshSecret2026!#"), request);
+
+        UserEntity after = userRepository.findByUsername("admin").orElseThrow();
+        assertThat(after.getPasswordHash()).isNotEqualTo(oldHash);
+        assertThat(after.getPasswordChangedAt()).isAfterOrEqualTo(oldChangedAt);
+        assertThat(after.getMustChangePassword()).isFalse();
+        assertThat(after.getTempPasswordExpiresAt()).isNull();
+        assertThat(passwordHistoryRepository.countByUserId(after.getId())).isEqualTo(Math.min(Math.max(historyBefore, 1) + 1, 5));
+        assertThat(request.getSession().getId()).isNotEqualTo(sessionBefore);
+        AuthDto.LoginSuccessResponse sessionUser =
+                (AuthDto.LoginSuccessResponse) request.getSession().getAttribute(AuthService.SESSION_USER_KEY);
+        assertThat(sessionUser.isMustChangePassword()).isFalse();
+        assertThatThrownBy(() -> passwordHistoryService.assertNotReused(after, ADMIN_PW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("내 정보: 아이디·역할·마지막 로그인·비밀번호 변경일을 돌려준다")
+    void myProfile() {
+        loggedInAdmin();
+        AuthDto.MyProfileResponse profile = authService.getMyProfile("admin");
+        assertThat(profile.getUsername()).isEqualTo("admin");
+        assertThat(profile.getRole()).isEqualTo(RoleType.SUPER_ADMIN);
+        assertThat(profile.getLastLoginAt()).isNotNull();
+        assertThat(profile.getPasswordChangedAt()).isNotNull();
+        assertThat(profile.isMustChangePassword()).isFalse();
+    }
+
+    @Test
+    @DisplayName("90일 휴면: 한 번도 로그인하지 않은 계정은 생성일부터 센다")
+    void dormantWhenNeverLoggedInFor90Days() {
+        UserEntity user = userRepository.findByUsername("viewer1").orElseThrow();
+        user.setLastLoginAt(null);
+        user.setCreatedAt(Instant.now().minus(91, ChronoUnit.DAYS));
+        userRepository.save(user);
+
+        assertThatThrownBy(() -> authService.loginStep1(new AuthDto.LoginRequest("viewer1", "Viewer2026!#"),
+                new MockHttpServletRequest()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("휴면");
+        assertThat(userRepository.findByUsername("viewer1").orElseThrow().getStatus()).isEqualTo(UserStatus.DORMANT);
+    }
+
+    @Test
+    @DisplayName("계정 생성 시 첫 비밀번호를 이력에 남긴다")
+    void createUserRecordsHistory() {
+        AuthDto.CreateUserRequest req = new AuthDto.CreateUserRequest();
+        req.setUsername("histuser");
+        req.setPassword("RiverStone2026!#");
+        req.setEmail("histuser@daram.local");
+        req.setSuperAdmin(true);
+        UserEntity created = authService.createUser(req, "admin");
+
+        assertThat(passwordHistoryRepository.countByUserId(created.getId())).isEqualTo(1);
+    }
+
     @Test
     @DisplayName("비밀번호 복잡도 검증 - 8자 미만, 3종류 미조합, 반복문자, 아이디 포함 차단")
     void passwordComplexityValidation() {

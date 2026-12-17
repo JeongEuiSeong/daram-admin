@@ -105,6 +105,28 @@ public class AuthController {
         return ResponseEntity.ok().build();
     }
 
+    /** 내 정보 */
+    @GetMapping("/me")
+    public ResponseEntity<?> myProfile(HttpSession session) {
+        AuthDto.LoginSuccessResponse me = getOperator(session);
+        return ResponseEntity.ok(authService.getMyProfile(me.getUsername()));
+    }
+
+    /** 내 비밀번호 변경 (현재 비밀번호 확인 + 최근 5개 재사용 금지) */
+    @PostMapping("/me/password")
+    public ResponseEntity<?> changeMyPassword(@RequestBody AuthDto.ChangePasswordRequest request,
+                                              HttpSession session, HttpServletRequest httpRequest) {
+        AuthDto.LoginSuccessResponse me = getOperator(session);
+        try {
+            authService.changeMyPassword(me.getUsername(), request, httpRequest);
+            return ResponseEntity.ok(Map.of("success", true, "message", "비밀번호를 변경했습니다."));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.LOCKED).body(Map.of("message", e.getMessage()));
+        }
+    }
+
     /**
      * 최고 관리자의 계정 잠금 해제 (Unlock)
      */

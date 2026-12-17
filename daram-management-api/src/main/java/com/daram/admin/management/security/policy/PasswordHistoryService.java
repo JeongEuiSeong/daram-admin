@@ -46,6 +46,14 @@ public class PasswordHistoryService {
         }
     }
 
+    /** 이 사용자의 이력이 하나도 없을 때만 주어진 해시를 기록한다. */
+    @Transactional
+    public void recordIfAbsent(Long userId, String passwordHash) {
+        if (passwordHash != null && historyRepository.countByUserId(userId) == 0) {
+            record(userId, passwordHash);
+        }
+    }
+
     /** 새로 설정한 비밀번호 해시를 기록하고 최근 5개만 남긴다. */
     @Transactional
     public void record(Long userId, String passwordHash) {

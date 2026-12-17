@@ -58,7 +58,9 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             "/api/v1/auth/logout", Set.of("GET", "POST"),
             "/api/v1/auth/page-access", Set.of("GET", "POST"),
             "/api/v1/batches/cron-preview", Set.of("GET"),
-            "/api/v1/auth/users", Set.of("GET", "POST")
+            "/api/v1/auth/users", Set.of("GET", "POST"),
+            "/api/v1/auth/me", Set.of("GET"),
+            "/api/v1/auth/me/**", Set.of("POST")
     );
 
     private static final List<String> PUBLIC_PATHS = List.of(
