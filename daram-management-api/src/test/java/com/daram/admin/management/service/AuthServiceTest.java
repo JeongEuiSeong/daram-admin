@@ -231,6 +231,93 @@ class AuthServiceTest {
                 .isInstanceOf(SecurityException.class);
     }
 
+    /** 로그인에 쓴 OTP 를 재인증에 다시 쓸 수 없으므로(90초 재사용 금지) 테스트에서는 기록을 지운다. */
+    private void forgetLastOtp(String username) {
+        UserEntity u = userRepository.findByUsername(username).orElseThrow();
+        u.setLastOtpCode(null);
+        u.setLastOtpAt(null);
+        userRepository.save(u);
+    }
+
+    @Test
+    @DisplayName("OTP 재발급: 현재 비밀번호와 OTP 가 모두 맞아야 시작된다")
+    void otpReissueRequiresPasswordAndOtp() {
+        MockHttpServletRequest request = loggedInAdmin();
+        forgetLastOtp("admin");
+
+        assertThatThrownBy(() -> authService.startOtpReissue("admin",
+                new AuthDto.OtpReissueStartRequest("WrongCurrent1!", currentOtp("admin")), request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("현재 비밀번호");
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getFailedLoginAttempts()).isEqualTo(1);
+
+        assertThatThrownBy(() -> authService.startOtpReissue("admin",
+                new AuthDto.OtpReissueStartRequest(ADMIN_PW, "000000"), request))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("OTP");
+    }
+
+    @Test
+    @DisplayName("OTP 재발급: 새 번호를 확인하기 전까지 기존 OTP 를 그대로 쓴다")
+    void otpReissueKeepsOldSecretUntilConfirmed() {
+        MockHttpServletRequest request = loggedInAdmin();
+        forgetLastOtp("admin");
+        String oldSecret = userRepository.findByUsername("admin").orElseThrow().getOtpSecret();
+
+        AuthDto.OtpReissueStartResponse started = authService.startOtpReissue("admin",
+                new AuthDto.OtpReissueStartRequest(ADMIN_PW, currentOtp("admin")), request);
+
+        assertThat(started.getOtpSecret()).isNotEqualTo(oldSecret);
+        assertThat(started.getOtpAuthUrl()).startsWith("otpauth://totp/").contains(started.getOtpSecret());
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getOtpSecret()).isEqualTo(oldSecret);
+    }
+
+    @Test
+    @DisplayName("OTP 재발급: 새 앱의 번호로 확인하면 교체되고 대기값은 지워진다")
+    void otpReissueConfirmSwapsSecret() {
+        MockHttpServletRequest request = loggedInAdmin();
+        forgetLastOtp("admin");
+        AuthDto.OtpReissueStartResponse started = authService.startOtpReissue("admin",
+                new AuthDto.OtpReissueStartRequest(ADMIN_PW, currentOtp("admin")), request);
+
+        String newCode = String.format("%06d", TotpUtil.generateCurrentCode(started.getOtpSecret()));
+        authService.confirmOtpReissue("admin", newCode, request);
+
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getOtpSecret()).isEqualTo(started.getOtpSecret());
+        assertThat(request.getSession().getAttribute(AuthService.SESSION_PENDING_OTP_SECRET)).isNull();
+    }
+
+    @Test
+    @DisplayName("OTP 재발급: 틀린 번호는 거부하고, 5번 틀리면 처음부터 다시 해야 한다")
+    void otpReissueConfirmRejectsWrongCode() {
+        MockHttpServletRequest request = loggedInAdmin();
+        forgetLastOtp("admin");
+        String oldSecret = userRepository.findByUsername("admin").orElseThrow().getOtpSecret();
+        authService.startOtpReissue("admin", new AuthDto.OtpReissueStartRequest(ADMIN_PW, currentOtp("admin")), request);
+
+        for (int i = 0; i < 5; i++) {
+            assertThatThrownBy(() -> authService.confirmOtpReissue("admin", "000000", request))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(request.getSession().getAttribute(AuthService.SESSION_PENDING_OTP_SECRET)).isNull();
+        assertThat(userRepository.findByUsername("admin").orElseThrow().getOtpSecret()).isEqualTo(oldSecret);
+    }
+
+    @Test
+    @DisplayName("OTP 재발급: 시작 후 10분이 지나면 확인할 수 없다")
+    void otpReissuePendingExpiresAfterTenMinutes() {
+        MockHttpServletRequest request = loggedInAdmin();
+        forgetLastOtp("admin");
+        AuthDto.OtpReissueStartResponse started = authService.startOtpReissue("admin",
+                new AuthDto.OtpReissueStartRequest(ADMIN_PW, currentOtp("admin")), request);
+        request.getSession().setAttribute(AuthService.SESSION_PENDING_OTP_CREATED_AT, Instant.now().minus(11, ChronoUnit.MINUTES));
+
+        String newCode = String.format("%06d", TotpUtil.generateCurrentCode(started.getOtpSecret()));
+        assertThatThrownBy(() -> authService.confirmOtpReissue("admin", newCode, request))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("다시");
+    }
+
     @Test
     @DisplayName("계정 생성 시 첫 비밀번호를 이력에 남긴다")
     void createUserRecordsHistory() {

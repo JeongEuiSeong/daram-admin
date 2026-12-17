@@ -741,6 +741,90 @@ public class AuthService {
         passwordHistoryService.record(user.getId(), passwordHash);
     }
 
+    /** OTP 재발급 중인 새 시크릿 (확인 전까지 기존 OTP 유지) */
+    public static final String SESSION_PENDING_OTP_SECRET = "PENDING_OTP_SECRET";
+    public static final String SESSION_PENDING_OTP_CREATED_AT = "PENDING_OTP_CREATED_AT";
+    private static final String SESSION_PENDING_OTP_FAILURES = "PENDING_OTP_FAILURES";
+    static final Duration PENDING_OTP_VALIDITY = Duration.ofMinutes(10);
+    private static final int PENDING_OTP_MAX_FAILURES = 5;
+
+    /**
+     * OTP 재발급 1단계. 현재 비밀번호(틀리면 잠금 횟수 합산)와 지금 OTP 로 본인을 확인한 뒤,
+     * 새 시크릿을 세션에만 보관하고 QR 용 주소를 돌려준다. DB 의 OTP 는 아직 바꾸지 않는다.
+     */
+    @Transactional(noRollbackFor = {IllegalArgumentException.class, IllegalStateException.class})
+    public AuthDto.OtpReissueStartResponse startOtpReissue(String username, AuthDto.OtpReissueStartRequest request,
+                                                           HttpServletRequest httpRequest) {
+        UserEntity user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        String clientIp = extractClientIp(httpRequest);
+        String userAgent = httpRequest.getHeader("User-Agent");
+
+        verifyCurrentPassword(user, request.getCurrentPassword(), clientIp, userAgent, "OTP_REISSUE");
+        if (!verifyOtpForReauth(username, request.getOtpCode())) {
+            throw new IllegalArgumentException("현재 OTP 번호가 올바르지 않습니다.");
+        }
+
+        String newSecret = TotpUtil.generateSecretKey();
+        HttpSession session = httpRequest.getSession();
+        session.setAttribute(SESSION_PENDING_OTP_SECRET, newSecret);
+        session.setAttribute(SESSION_PENDING_OTP_CREATED_AT, Instant.now(clock));
+        session.setAttribute(SESSION_PENDING_OTP_FAILURES, 0);
+
+        auditLogService.logWithContext("OTP_REISSUE_STARTED", "User", username, username,
+                "OTP reissue started (pending confirmation)", clientIp, userAgent, null, "POST", "/api/v1/auth/me/otp/start", 200, null, null);
+        return AuthDto.OtpReissueStartResponse.builder()
+                .otpSecret(newSecret)
+                .otpAuthUrl(TotpUtil.getOtpAuthUrl("DaramAdmin", username, newSecret))
+                .build();
+    }
+
+    /**
+     * OTP 재발급 2단계. 새 앱에 표시된 번호가 맞을 때만 시크릿을 교체한다.
+     * 10분이 지나거나 5번 틀리면 대기값을 버리고 처음부터 다시 하게 한다.
+     */
+    @Transactional
+    public void confirmOtpReissue(String username, String otpCode, HttpServletRequest httpRequest) {
+        HttpSession session = httpRequest.getSession(false);
+        String pending = session != null ? (String) session.getAttribute(SESSION_PENDING_OTP_SECRET) : null;
+        Instant createdAt = session != null ? (Instant) session.getAttribute(SESSION_PENDING_OTP_CREATED_AT) : null;
+        if (pending == null || createdAt == null
+                || Duration.between(createdAt, Instant.now(clock)).compareTo(PENDING_OTP_VALIDITY) > 0) {
+            clearPendingOtp(session);
+            throw new IllegalStateException("OTP 재발급 시간이 지났습니다. 처음부터 다시 진행하세요.");
+        }
+        if (!TotpUtil.verifyCode(pending, otpCode)) {
+            Integer failures = (Integer) session.getAttribute(SESSION_PENDING_OTP_FAILURES);
+            int next = (failures == null ? 0 : failures) + 1;
+            if (next >= PENDING_OTP_MAX_FAILURES) {
+                clearPendingOtp(session);
+                throw new IllegalArgumentException("새 OTP 번호를 5번 틀렸습니다. 처음부터 다시 진행하세요.");
+            }
+            session.setAttribute(SESSION_PENDING_OTP_FAILURES, next);
+            throw new IllegalArgumentException(String.format("새 OTP 번호가 올바르지 않습니다. (%d/5회)", next));
+        }
+
+        UserEntity user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+        user.setOtpSecret(pending);
+        user.setOtpEnabled(true);
+        recordOtpUse(user, otpCode);
+        userRepository.save(user);
+        clearPendingOtp(session);
+
+        auditLogService.logWithContext("OTP_REISSUED", "User", username, username,
+                "OTP secret replaced after confirmation", extractClientIp(httpRequest), httpRequest.getHeader("User-Agent"),
+                null, "POST", "/api/v1/auth/me/otp/confirm", 200, null, null);
+    }
+
+    private void clearPendingOtp(HttpSession session) {
+        if (session != null) {
+            session.removeAttribute(SESSION_PENDING_OTP_SECRET);
+            session.removeAttribute(SESSION_PENDING_OTP_CREATED_AT);
+            session.removeAttribute(SESSION_PENDING_OTP_FAILURES);
+        }
+    }
+
     /** 임시 비밀번호 유효 시간 */
     static final Duration TEMP_PASSWORD_VALIDITY = Duration.ofHours(24);
 

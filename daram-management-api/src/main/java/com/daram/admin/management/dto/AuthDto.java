@@ -70,6 +70,30 @@ public class AuthDto {
     }
 
     @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class OtpReissueStartRequest {
+        private String currentPassword;
+        private String otpCode;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class OtpCodeRequest {
+        private String otpCode;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class OtpReissueStartResponse {
+        private String otpSecret;
+        private String otpAuthUrl;
+    }
+
+    @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor

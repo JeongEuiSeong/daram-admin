@@ -127,6 +127,35 @@ public class AuthController {
         }
     }
 
+    /** OTP 재발급 시작: 현재 비밀번호 + 현재 OTP 확인 후 새 QR 정보 반환 (아직 교체 전) */
+    @PostMapping("/me/otp/start")
+    public ResponseEntity<?> startOtpReissue(@RequestBody AuthDto.OtpReissueStartRequest request,
+                                             HttpSession session, HttpServletRequest httpRequest) {
+        AuthDto.LoginSuccessResponse me = getOperator(session);
+        try {
+            return ResponseEntity.ok(authService.startOtpReissue(me.getUsername(), request, httpRequest));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.LOCKED).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    /** OTP 재발급 확인: 새 앱의 6자리가 맞을 때만 교체 */
+    @PostMapping("/me/otp/confirm")
+    public ResponseEntity<?> confirmOtpReissue(@RequestBody AuthDto.OtpCodeRequest request,
+                                               HttpSession session, HttpServletRequest httpRequest) {
+        AuthDto.LoginSuccessResponse me = getOperator(session);
+        try {
+            authService.confirmOtpReissue(me.getUsername(), request.getOtpCode(), httpRequest);
+            return ResponseEntity.ok(Map.of("success", true, "message", "새 OTP 를 등록했습니다."));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.GONE).body(Map.of("message", e.getMessage()));
+        }
+    }
+
     /**
      * 최고 관리자의 계정 잠금 해제 (Unlock)
      */
