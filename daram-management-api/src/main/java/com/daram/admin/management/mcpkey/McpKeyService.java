@@ -50,9 +50,12 @@ public class McpKeyService {
 
     @Transactional
     public IssuedMcpKey issue(Long userId, String name, Set<String> projectKeys, Integer expiryDays, String actor) {
-        String cleanName = name == null ? "" : name.trim();
+        String cleanName = name == null ? "" : name.strip();
         if (cleanName.isEmpty() || cleanName.length() > MAX_NAME_LEN) {
             throw new IllegalArgumentException("키 이름은 1~" + MAX_NAME_LEN + "자여야 합니다.");
+        }
+        if (hasControlChar(cleanName)) {
+            throw new IllegalArgumentException("키 이름에 줄바꿈 같은 제어 문자를 쓸 수 없습니다.");
         }
         int days = expiryDays == null ? properties.getDefaultExpiryDays() : expiryDays;
         if (days < 1 || days > properties.getMaxExpiryDays()) {
@@ -61,6 +64,10 @@ public class McpKeyService {
         if (projectKeys == null || projectKeys.isEmpty()
                 || projectKeys.stream().anyMatch(k -> k == null || k.isBlank())) {
             throw new IllegalArgumentException("키를 적용할 프로젝트를 하나 이상 선택해야 합니다.");
+        }
+        if (projectKeys.stream().anyMatch(McpKeyService::hasControlChar)) {
+            // PostgreSQL 은 NUL 이 든 문자열 조회를 오류로 처리하므로 DB 에 보내기 전에 거른다.
+            throw new IllegalArgumentException("접근할 수 없는 프로젝트가 포함되어 있습니다.");
         }
         // 활성 키 수를 세기 전에 사용자 행을 잠가, 동시 발급이 상한을 넘기지 못하게 한다.
         UserEntity owner = userRepository.findByIdForUpdate(userId)
@@ -153,6 +160,10 @@ public class McpKeyService {
 
     private String usernameOf(Long userId) {
         return userRepository.findById(userId).map(UserEntity::getUsername).orElse(null);
+    }
+
+    private static boolean hasControlChar(String s) {
+        return s.chars().anyMatch(Character::isISOControl);
     }
 
     private static String jsonArray(Set<String> values) {

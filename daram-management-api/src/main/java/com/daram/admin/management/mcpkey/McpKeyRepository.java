@@ -20,6 +20,18 @@ public interface McpKeyRepository extends JpaRepository<McpKeyEntity, Long> {
 
     long countByUserId(Long userId);
 
+    /** 사용자별 쓸 수 있는 키 수. 키가 없는 사용자는 결과에 없다. */
+    @Query("select k.userId as userId, count(k) as keyCount from McpKeyEntity k "
+            + "where k.status = com.daram.admin.management.mcpkey.McpKeyStatus.ACTIVE and k.expiresAt > :now "
+            + "group by k.userId")
+    List<UserKeyCount> countUsableByUser(@Param("now") Instant now);
+
+    interface UserKeyCount {
+        Long getUserId();
+
+        long getKeyCount();
+    }
+
     /** last_used_* 조건부 갱신. 마지막 사용이 threshold 이전(또는 없음)일 때만 쓴다. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update McpKeyEntity k set k.lastUsedAt = :now, k.lastUsedIp = :ip "

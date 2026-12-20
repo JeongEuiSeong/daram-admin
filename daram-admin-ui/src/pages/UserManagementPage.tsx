@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AuthSessionUser, Project, ProjectRole, UserSummary } from '../types';
 import {
   fetchUsers,
@@ -11,6 +11,8 @@ import {
   changeProjectMemberRole,
   revokeProjectMember,
   lookupUser,
+  fetchUserMcpKeys,
+  revokeUserMcpKey,
 } from '../api/client';
 import {
   Users,
@@ -30,8 +32,10 @@ import {
   Search,
   Smartphone,
   Copy,
+  Bot,
 } from 'lucide-react';
 import { Button } from '../components/Button';
+import { McpKeyList } from '../components/McpKeysPanel';
 import { navLabel } from '../navigation';
 import { ROLE_LABELS } from '../components/Sidebar';
 
@@ -44,6 +48,38 @@ interface UserManagementProps {
 type RoleChoice = ProjectRole | '';
 
 const roleLabel = (r: ProjectRole) => (r === 'OPERATOR' ? '운영자' : '조회자');
+
+/** 사용자의 MCP 키 목록·폐기 (최고 관리자). 원문 키는 볼 수 없다. */
+const UserMcpKeysModal: React.FC<{ user: UserSummary; onClose: () => void; onRevoked: () => void }> = ({ user, onClose, onRevoked }) => {
+  const load = useCallback(() => fetchUserMcpKeys(user.id), [user.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="user-mcp-keys-title"
+        className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div>
+          <h3 id="user-mcp-keys-title" className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
+            <Bot size={18} className="text-indigo-600" />
+            MCP 키
+          </h3>
+          <p className="text-xs text-slate-500">
+            <b>'{user.username}'</b>이(가) 발급한 키입니다. 키 원문은 볼 수 없습니다.
+          </p>
+        </div>
+        <McpKeyList load={load} revoke={(keyId) => revokeUserMcpKey(user.id, keyId)} onRevoked={onRevoked} />
+        <div className="flex justify-end pt-3 border-t border-slate-100">
+          <Button autoFocus onClick={onClose}>닫기</Button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser, projects }) => {
   const currentUsername = currentUser.username;
@@ -84,6 +120,9 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
   const [issuedPassword, setIssuedPassword] = useState<string | null>(null);
   const [issuing, setIssuing] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const [mcpKeysTarget, setMcpKeysTarget] = useState<UserSummary | null>(null);
+  const closeMcpKeys = useCallback(() => setMcpKeysTarget(null), []);
 
   const loadData = async () => {
     setLoading(true);
@@ -435,6 +474,13 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
                           역할 편집
                         </Button>
                       )}
+                      {isSuper && (
+                        <Button size="sm" onClick={() => setMcpKeysTarget(u)} icon={<Bot size={12} />}
+                          title="MCP 키 보기와 폐기" aria-label={`${u.username} MCP 키 ${u.activeMcpKeyCount ?? 0}개`}
+                          className="whitespace-nowrap">
+                          MCP 키 {u.activeMcpKeyCount ?? 0}개
+                        </Button>
+                      )}
                       {isSuper && u.status === 'LOCKED' && (
                         <Button
                           size="sm"
@@ -726,6 +772,8 @@ export const UserManagementPage: React.FC<UserManagementProps> = ({ currentUser,
           </div>
         </div>
       )}
+
+      {mcpKeysTarget && <UserMcpKeysModal user={mcpKeysTarget} onClose={closeMcpKeys} onRevoked={loadData} />}
 
       {/* 임시 비밀번호 발급 */}
       {showResetModal && resetTargetUser && (

@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { X, KeyRound, Smartphone, CheckCircle2 } from 'lucide-react';
-import { MyProfile, OtpReissueStart } from '../types';
-import { confirmOtpReissue, fetchMyProfile, startOtpReissue } from '../api/client';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, KeyRound, Smartphone, CheckCircle2, Bot } from 'lucide-react';
+import { IssuedMcpKey, McpKeyIssueRequest, MyProfile, OtpReissueStart } from '../types';
+import { confirmOtpReissue, fetchMyProfile, issueMcpKey, startOtpReissue } from '../api/client';
 import { Button } from './Button';
 import { PasswordChangeForm } from './PasswordChangeForm';
 import { OtpQrCode } from './OtpQrCode';
+import { McpIssuedKeyView, McpKeysPanel } from './McpKeysPanel';
 import { ROLE_LABELS } from './Sidebar';
 
 interface MyAccountModalProps {
@@ -13,14 +14,14 @@ interface MyAccountModalProps {
   onPasswordChanged: () => void;
 }
 
-type View = 'info' | 'password' | 'otp-verify' | 'otp-scan' | 'done';
+type View = 'info' | 'password' | 'otp-verify' | 'otp-scan' | 'mcp-keys' | 'mcp-issued' | 'done';
 
 const inputClass =
   'w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white';
 
 const formatDate = (iso?: string) => (iso ? new Date(iso).toLocaleString('ko-KR') : '-');
 
-/** 왼쪽 아래 사용자 영역을 누르면 뜨는 "내 정보": 계정 정보, 비밀번호 변경, OTP 재발급 */
+/** 왼쪽 아래 사용자 영역을 누르면 뜨는 "내 정보": 계정 정보, 비밀번호 변경, OTP 재발급, MCP 키 */
 export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPasswordChanged }) => {
   const [profile, setProfile] = useState<MyProfile | null>(null);
   const [view, setView] = useState<View>('info');
@@ -31,12 +32,16 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
   const [currentOtp, setCurrentOtp] = useState('');
   const [reissue, setReissue] = useState<OtpReissueStart | null>(null);
   const [newOtp, setNewOtp] = useState('');
+  const [issuedKey, setIssuedKey] = useState<IssuedMcpKey | null>(null);
+  const [issuingKey, setIssuingKey] = useState(false);
+  const issuingRef = useRef(false);
 
   const loadProfile = () => fetchMyProfile().then(setProfile).catch((e) => setError(e.message));
   useEffect(() => { loadProfile(); }, []);
 
-  // QR 을 찍는 중에는 바깥 클릭·Esc 로 닫히지 않게 한다 (취소 버튼으로만 닫음)
-  const lockedOpen = view === 'otp-scan';
+  // QR 을 찍는 중과 MCP 키 원문을 보여 주는 중에는 바깥 클릭·Esc 로 닫히지 않게 한다 (화면 안의 버튼으로만 닫음).
+  // 발급 응답을 기다리는 중에 닫으면 원문을 못 본 키가 남으므로 그때도 잠근다.
+  const lockedOpen = view === 'otp-scan' || view === 'mcp-issued' || issuingKey;
   const requestClose = () => { if (!lockedOpen) onClose(); };
 
   useEffect(() => {
@@ -96,6 +101,22 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
     }
   };
 
+  const handleIssueKey = async (body: McpKeyIssueRequest) => {
+    if (issuingRef.current) return; // 이중 제출 방지
+    issuingRef.current = true;
+    setIssuingKey(true);
+    setError(null);
+    try {
+      setIssuedKey(await issueMcpKey(body));
+      setView('mcp-issued');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'MCP 키를 발급하지 못했습니다.');
+    } finally {
+      issuingRef.current = false;
+      setIssuingKey(false);
+    }
+  };
+
   const otpInput = (value: string, onChange: (v: string) => void, label: string) => (
     <label className="block text-xs font-bold text-slate-600">
       {label}
@@ -109,11 +130,11 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={requestClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="my-account-title"
-        className="w-full max-w-md bg-white rounded-2xl shadow-xl" onClick={(e) => e.stopPropagation()}>
+        className={`w-full ${view === 'mcp-keys' || view === 'mcp-issued' ? 'max-w-lg' : 'max-w-md'} bg-white rounded-2xl shadow-xl`} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <h2 id="my-account-title" className="font-bold text-slate-900">내 정보</h2>
           <button onClick={requestClose} disabled={lockedOpen} aria-label="닫기"
-            title={lockedOpen ? '등록을 마치거나 취소를 누르세요' : '닫기'}
+            title={lockedOpen ? (view === 'otp-scan' ? '등록을 마치거나 취소를 누르세요' : '키를 저장한 뒤 아래 닫기를 누르세요') : '닫기'}
             className="p-1 text-slate-400 hover:text-slate-700 rounded disabled:opacity-30 disabled:cursor-not-allowed">
             <X size={18} />
           </button>
@@ -138,6 +159,7 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
               <div className="grid grid-cols-2 gap-2 pt-2">
                 <Button icon={<KeyRound size={14} />} onClick={() => go('password')} className="justify-center">비밀번호 변경</Button>
                 <Button icon={<Smartphone size={14} />} onClick={() => go('otp-verify')} className="justify-center">OTP 재발급</Button>
+                <Button icon={<Bot size={14} />} onClick={() => go('mcp-keys')} className="justify-center col-span-2">MCP 키</Button>
               </div>
             </>
           )}
@@ -180,6 +202,15 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
                 <Button type="submit" variant="primary" disabled={busy}>{busy ? '확인 중...' : '등록 완료'}</Button>
               </div>
             </form>
+          )}
+
+          {view === 'mcp-keys' && (
+            <McpKeysPanel issuing={issuingKey} issueError={error} onIssue={handleIssueKey}
+              onClearError={() => setError(null)} onBack={() => go('info')} />
+          )}
+
+          {view === 'mcp-issued' && issuedKey && (
+            <McpIssuedKeyView issued={issuedKey} onClose={() => { setIssuedKey(null); go('mcp-keys'); }} />
           )}
 
           {view === 'done' && (

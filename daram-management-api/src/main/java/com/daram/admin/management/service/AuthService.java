@@ -4,6 +4,7 @@ import com.daram.admin.common.enums.RoleType;
 import com.daram.admin.management.audit.AuditLogService;
 import com.daram.admin.management.domain.*;
 import com.daram.admin.management.dto.AuthDto;
+import com.daram.admin.management.mcpkey.McpKeyRepository;
 import com.daram.admin.management.repository.*;
 import com.daram.admin.management.security.policy.DormancyPolicy;
 import com.daram.admin.management.security.policy.PasswordHistoryService;
@@ -46,6 +47,7 @@ public class AuthService {
     private final Clock clock;
     private final PasswordHistoryService passwordHistoryService;
     private final TemporaryPasswordGenerator temporaryPasswordGenerator;
+    private final McpKeyRepository mcpKeyRepository;
 
     /**
      * 1단계 로그인: ID & PW 검증
@@ -544,6 +546,8 @@ public class AuthService {
             list.sort(Comparator.comparing(AuthDto.UserSummaryDto::getUsername));
             return list;
         }
+        Map<Long, Long> mcpKeyCounts = new HashMap<>();
+        mcpKeyRepository.countUsableByUser(Instant.now(clock)).forEach(c -> mcpKeyCounts.put(c.getUserId(), c.getKeyCount()));
         for (UserEntity u : users) {
             list.add(AuthDto.UserSummaryDto.builder()
                     .id(u.getId())
@@ -560,6 +564,7 @@ public class AuthService {
                     .otpEnabled(u.getOtpEnabled())
                     .createdAt(u.getCreatedAt())
                     .projectRoles(rolesByUser.getOrDefault(u.getId(), Map.of()))
+                    .activeMcpKeyCount(mcpKeyCounts.getOrDefault(u.getId(), 0L))
                     .build());
         }
         list.sort(Comparator.comparing(AuthDto.UserSummaryDto::getUsername));
@@ -586,15 +591,22 @@ public class AuthService {
             throw new SecurityException("사용자 삭제는 최고 관리자(SUPER_ADMIN)만 수행할 수 있습니다.");
         }
 
-        UserEntity targetUser = userRepository.findById(userId)
+        // 키 발급과 같은 행을 잠가, 키 수를 센 뒤 새 키가 끼어들지 못하게 한다.
+        UserEntity targetUser = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new IllegalArgumentException("대상 사용자를 찾을 수 없습니다."));
 
         if (operator.getId().equals(targetUser.getId())) {
             throw new IllegalArgumentException("자기 자신의 계정은 삭제할 수 없습니다.");
         }
 
+        // 키는 사용자 삭제 시 DB 가 함께 지우므로(ON DELETE CASCADE) 지우기 전에 센다.
+        long mcpKeyCount = mcpKeyRepository.countByUserId(userId);
         sessionControlManager.removeSession(targetUser.getUsername());
         userRepository.delete(targetUser);
+        if (mcpKeyCount > 0) {
+            auditLogService.log("MCP_KEYS_DELETED_WITH_USER", "User", String.valueOf(userId), operatorUsername,
+                    "{\"keyCount\":" + mcpKeyCount + "}");
+        }
 
         auditLogService.logWithContext("DELETE_USER", "User", String.valueOf(userId), operatorUsername,
                 "Deleted user '" + targetUser.getUsername() + "'", null, null, null, "DELETE",

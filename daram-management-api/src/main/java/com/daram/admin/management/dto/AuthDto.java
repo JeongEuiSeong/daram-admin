@@ -141,6 +141,8 @@ public class AuthDto {
         private Instant createdAt;
         /** 조회자가 볼 수 있는 프로젝트의 역할만 포함 (운영자: 자기 운영 프로젝트로 제한). */
         private Map<String, ProjectRole> projectRoles;
+        /** 쓸 수 있는(폐기·만료 제외) MCP 키 수. 최고 관리자 조회에만 채우고 운영자 조회에서는 null. */
+        private Long activeMcpKeyCount;
     }
 
     @Data
