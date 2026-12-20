@@ -5,6 +5,7 @@ import com.daram.admin.management.sdkauth.SdkAuthAuditThrottle;
 import com.daram.admin.management.sdkauth.SdkAuthProperties;
 import com.daram.admin.management.sdkauth.SdkClientAuthFilter;
 import com.daram.admin.management.sdkauth.SdkKeyService;
+import com.daram.admin.management.mcpkey.McpKeyProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -27,7 +28,7 @@ import java.util.List;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({SdkAuthProperties.class, CorsProperties.class})
+@EnableConfigurationProperties({SdkAuthProperties.class, CorsProperties.class, McpKeyProperties.class})
 public class SecurityConfig {
 
     @Bean
