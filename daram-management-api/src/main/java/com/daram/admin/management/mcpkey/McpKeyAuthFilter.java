@@ -1,7 +1,5 @@
 package com.daram.admin.management.mcpkey;
 
-import com.daram.admin.management.audit.AuditLogService;
-import com.daram.admin.management.sdkauth.SdkAuthAuditThrottle;
 import com.daram.admin.management.security.delegation.DelegatedAccessDeniedException;
 import com.daram.admin.management.security.delegation.DelegatedAccessService;
 import com.daram.admin.management.security.delegation.DelegatedPrincipal;
@@ -36,8 +34,6 @@ import java.util.regex.Pattern;
 public class McpKeyAuthFilter extends OncePerRequestFilter {
 
     public static final String PRINCIPAL_ATTR = "daram.mcp.principal";
-    static final String AUDIT_AUTH_FAILED = "MCP_KEY_AUTH_FAILED";
-    static final String AUDIT_ACCESS_DENIED = "MCP_KEY_ACCESS_DENIED";
     static final String ANONYMOUS_OPERATOR = "mcp:anonymous";
 
     private static final String BEARER = "bearer ";
@@ -48,19 +44,14 @@ public class McpKeyAuthFilter extends OncePerRequestFilter {
     private static final int MAX_FAILURES_PER_WINDOW = 20;
     private static final int MAX_TRACKED = 10_000;
 
-    /** audit_logs 컬럼 길이. 넘치면 저장이 실패해 감사가 빠지므로 잘라서 넣는다. */
-    private static final int OPERATOR_LEN = 64;
     private static final int CLIENT_IP_LEN = 64;
-    private static final int METHOD_LEN = 16;
-    private static final int LONG_TEXT_LEN = 512;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final McpKeyService keyService;
     private final DelegatedAccessService delegatedAccessService;
     private final ClientIpResolver clientIpResolver;
-    private final AuditLogService auditLogService;
-    private final SdkAuthAuditThrottle auditThrottle;
+    private final McpAuditRecorder auditRecorder;
     private final Clock clock;
     private final FixedWindowCounter requestsByKey;
     private final FixedWindowCounter failuresByIp;
@@ -68,12 +59,11 @@ public class McpKeyAuthFilter extends OncePerRequestFilter {
 
     public McpKeyAuthFilter(McpKeyService keyService, DelegatedAccessService delegatedAccessService,
                             McpKeyProperties properties, ClientIpResolver clientIpResolver,
-                            AuditLogService auditLogService, SdkAuthAuditThrottle auditThrottle, Clock clock) {
+                            McpAuditRecorder auditRecorder, Clock clock) {
         this.keyService = keyService;
         this.delegatedAccessService = delegatedAccessService;
         this.clientIpResolver = clientIpResolver;
-        this.auditLogService = auditLogService;
-        this.auditThrottle = auditThrottle;
+        this.auditRecorder = auditRecorder;
         this.clock = clock;
         this.requestsByKey = new FixedWindowCounter(properties.getRequestsPerMinute(), WINDOW, MAX_TRACKED, clock);
         this.failuresByIp = new FixedWindowCounter(MAX_FAILURES_PER_WINDOW, WINDOW, MAX_TRACKED, clock);
@@ -144,43 +134,19 @@ public class McpKeyAuthFilter extends OncePerRequestFilter {
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("reason", rawKey == null ? "MISSING_KEY" : "INVALID_KEY");
         detail.put("keyPrefix", prefix);
-        audit(request, AUDIT_AUTH_FAILED, ip + "|" + prefix, prefix == null ? ip : "dmk_" + prefix,
+        auditRecorder.record(request, McpAuditRecorder.AUTH_FAILED, ip + "|" + prefix, prefix == null ? ip : "dmk_" + prefix,
                 ANONYMOUS_OPERATOR, detail, ip, 401);
         writeError(response, 401, "MCP_KEY_INVALID", "MCP 키가 없거나 유효하지 않습니다.");
     }
 
     private void auditDenied(HttpServletRequest request, String ip, DelegatedPrincipal principal,
                              DelegatedAccessDeniedException e) {
-        String keyId = String.valueOf(principal.credentialId());
-        audit(request, AUDIT_ACCESS_DENIED, keyId, keyId, operatorOf(principal),
-                Map.of("reason", e.getCode()), ip, e.getStatus());
-    }
-
-    /** throttleKey 마다 1분에 1건만 남긴다. 필터는 업무 트랜잭션 밖에서 실행되므로 logWithContext 가 독립된 트랜잭션으로 커밋된다. 실패해도 거부는 유지한다. */
-    private void audit(HttpServletRequest request, String action, String throttleKey, String targetId,
-                       String operator, Map<String, Object> detail, String ip, int status) {
-        try {
-            if (!auditThrottle.shouldAudit(action, throttleKey)) {
-                return;
-            }
-            auditLogService.logWithContext(action, "McpKey", targetId, operator, JSON.writeValueAsString(detail),
-                    truncate(ip, CLIENT_IP_LEN), truncate(request.getHeader("User-Agent"), LONG_TEXT_LEN), null,
-                    truncate(request.getMethod(), METHOD_LEN), truncate(request.getRequestURI(), LONG_TEXT_LEN),
-                    status, null, null);
-        } catch (IOException | RuntimeException e) {
-            log.error("[감사 로그 실패] {}: {}", action, e.getClass().getSimpleName());
-        }
-    }
-
-    /** "사용자명 (MCP 키 dmk_xxxxxxxx)". 길면 키 표시를 남기고 사용자명을 자른다. */
-    private static String operatorOf(DelegatedPrincipal p) {
-        String suffix = " (MCP 키 " + p.credentialLabel() + ")";
-        return truncate(String.valueOf(p.username()), OPERATOR_LEN - suffix.length()) + suffix;
+        auditRecorder.accessDenied(request, ip, principal, e.getCode(), e.getStatus(), null);
     }
 
     private void touch(DelegatedPrincipal principal, String ip) {
         try {
-            keyService.touch(principal.credentialId(), truncate(ip, CLIENT_IP_LEN), clock.instant());
+            keyService.touch(principal.credentialId(), McpAuditRecorder.truncate(ip, CLIENT_IP_LEN), clock.instant());
         } catch (RuntimeException e) {
             log.warn("[MCP 키 사용 기록 실패] key={}, error={}", principal.credentialLabel(),
                     e.getClass().getSimpleName());
@@ -206,10 +172,6 @@ public class McpKeyAuthFilter extends OncePerRequestFilter {
 
     private static String sanitize(String s) {
         return s == null ? null : s.replaceAll("[\\r\\n]", "_");
-    }
-
-    private static String truncate(String s, int max) {
-        return s == null || s.length() <= max ? s : s.substring(0, max);
     }
 
     private static void writeRateLimited(HttpServletResponse response) throws IOException {

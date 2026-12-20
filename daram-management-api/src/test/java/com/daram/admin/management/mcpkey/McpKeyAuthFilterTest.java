@@ -47,7 +47,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 실제 필터 체인으로 MCP 키 경계를 검증한다. 조회 API가 아직 없으므로 필터를 통과한 요청은 404(핸들러 없음)다.
+ * 실제 필터 체인으로 MCP 키 경계를 검증한다. 필터를 통과한 요청은 /api/v1/mcp/projects 가 200으로 답한다.
  * 집계와 감사 제한이 컨텍스트에 남으므로 테스트마다 시계를 5분 앞으로 돌려 창을 비운다.
  * 감사 로그가 실제로 커밋되는지 보려고 클래스 트랜잭션을 쓰지 않는다.
  */
@@ -60,7 +60,7 @@ class McpKeyAuthFilterTest {
 
     private static final String PATH = "/api/v1/mcp/projects";
     private static final String P1 = "sample-service";
-    private static final int PASSED = 404;
+    private static final int PASSED = 200;
 
     @TestConfiguration
     static class ClockTestConfig {
@@ -174,6 +174,15 @@ class McpKeyAuthFilterTest {
             MvcResult r = expect401Invalid(get(URI.create(path)).session(sessions.loginAs("admin"))).andReturn();
             assertThat(r.getHandler()).as(path).isNull();
         }
+    }
+
+    @Test
+    @DisplayName("유효한 키라도 인코딩된 경로로는 데이터를 받지 못한다(fail-closed)")
+    void validKeyOnEncodedPathGetsNoData() throws Exception {
+        MvcResult r = mvc.perform(get(URI.create("/api/v1/mc%70/projects")).header("Authorization", "Bearer " + key.rawKey()))
+                .andReturn();
+        assertThat(r.getResponse().getStatus()).isNotEqualTo(200);
+        assertThat(r.getResponse().getContentAsString()).doesNotContain("projectKey").doesNotContain(P1);
     }
 
     @Test

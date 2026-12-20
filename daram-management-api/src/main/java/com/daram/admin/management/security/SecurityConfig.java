@@ -6,6 +6,7 @@ import com.daram.admin.management.sdkauth.SdkAuthProperties;
 import com.daram.admin.management.sdkauth.SdkClientAuthFilter;
 import com.daram.admin.management.sdkauth.SdkKeyService;
 import com.daram.admin.management.mcpkey.ClientIpResolver;
+import com.daram.admin.management.mcpkey.McpAuditRecorder;
 import com.daram.admin.management.mcpkey.McpKeyAuthFilter;
 import com.daram.admin.management.mcpkey.McpKeyProperties;
 import com.daram.admin.management.mcpkey.McpKeyService;
@@ -50,13 +51,14 @@ public class SecurityConfig {
                                                    DelegatedAccessService delegatedAccessService,
                                                    McpKeyProperties mcpKeyProperties,
                                                    ClientIpResolver clientIpResolver,
+                                                   McpAuditRecorder mcpAuditRecorder,
                                                    Clock clock) throws Exception {
         // 빈이 아닌 보안 체인 전용 필터(서블릿 필터 중복 등록 방지). 적용 경로는 필터 내부에서 /sync/**, /telemetry/** 로 제한.
         SdkClientAuthFilter sdkClientAuthFilter =
                 new SdkClientAuthFilter(sdkKeyService, sdkAuthProperties, auditLogService, sdkAuthAuditThrottle);
         // 같은 방식의 MCP 키 필터. 적용 경로는 필터 내부에서 /mcp/** 로 제한.
         McpKeyAuthFilter mcpKeyAuthFilter = new McpKeyAuthFilter(mcpKeyService, delegatedAccessService,
-                mcpKeyProperties, clientIpResolver, auditLogService, sdkAuthAuditThrottle, clock);
+                mcpKeyProperties, clientIpResolver, mcpAuditRecorder, clock);
         http
                 .cors(Customizer.withDefaults()) // corsConfigurationSource 빈(출처 화이트리스트) 사용
                 .csrf(AbstractHttpConfigurer::disable)
