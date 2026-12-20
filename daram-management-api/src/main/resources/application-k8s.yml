@@ -2,6 +2,9 @@ server:
   shutdown: graceful
 
 daram:
+  mcp:
+    # k3s 파드 대역. MCP 서버 파드가 넘긴 X-Forwarded-For만 믿는다(기본값은 아무도 믿지 않음).
+    trusted-proxy-cidrs: [10.42.0.0/16]
   security:
     cors:
       # 운영 UI는 API와 같은 출처라 CORS가 필요 없다. 교차 출처가 필요하면 쉼표로 구분해 주입(기본: 모두 거부).
