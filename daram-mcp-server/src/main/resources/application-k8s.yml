@@ -1,0 +1,11 @@
+server:
+  shutdown: graceful
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+daram:
+  mcp:
+    # k3s 파드 대역(cloudflared 파드). 관리 서버의 daram.mcp.trusted-proxy-cidrs와 같은 대역이다.
+    trusted-proxy-cidrs: [10.42.0.0/16]

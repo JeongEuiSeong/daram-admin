@@ -16,6 +16,7 @@
         <module>daram-management-api</module>
         <module>daram-sdk-spring-boot-starter</module>
         <module>daram-test-agent</module>
+        <module>daram-mcp-server</module>
     </modules>
 
     <properties>
