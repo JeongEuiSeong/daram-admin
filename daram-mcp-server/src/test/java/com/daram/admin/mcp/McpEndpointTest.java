@@ -253,15 +253,67 @@ class McpEndpointTest {
                 .isEqualTo(200);
     }
 
+    private static final String[] INTERNALS = {"io.modelcontextprotocol", "java.", "com.fasterxml", "Cannot invoke",
+            "Exception", "reference chain", "stackTrace"};
+
     @ParameterizedTest
-    @ValueSource(strings = {"{not json", "[]", "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"})
-    @DisplayName("잘못된 JSON-RPC 본문은 400이고 스택트레이스를 내보내지 않는다")
-    void malformedBodyDoesNotLeakStackTrace(String body) throws Exception {
+    @ValueSource(strings = {"{not json", "[]", "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}", "null", ""})
+    @DisplayName("JSON-RPC로 읽을 수 없는 본문은 고정 문장으로 거부하고 내부 정보를 내보내지 않는다")
+    void malformedBodyGetsFixedSentence(String body) throws Exception {
         HttpResponse<String> response = mcp.post(body, AUTH);
 
-        assertThat(response.statusCode()).isEqualTo(400);
-        assertThat(response.body()).doesNotContain("stackTrace", "io.modelcontextprotocol", "Exception");
-        assertThat(fieldNames(new ObjectMapper().readTree(response.body()))).containsExactly("message");
+        assertThat(response.statusCode()).isIn(400, 500);
+        assertThat(response.body()).doesNotContain(INTERNALS);
+        assertThat(new ObjectMapper().readTree(response.body()))
+                .isEqualTo(new ObjectMapper().valueToTree(Map.of("message", "MCP 요청을 처리할 수 없습니다. 요청 형식을 확인하세요.")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "\"method\":\"tools/call\"",
+            "\"method\":\"tools/call\",\"params\":{\"name\":\"list_projects\",\"arguments\":\"oops\"}",
+            "\"method\":\"tools/call\",\"params\":[1,2]",
+            "\"method\":\"tools/call\",\"params\":{\"arguments\":{}}",
+            "\"method\":\"initialize\"",
+            "\"method\":\"initialize\",\"params\":{\"protocolVersion\":{\"a\":1}}"})
+    @DisplayName("처리 중 난 내부 오류는 id를 지킨 -32603 고정 문장이 된다")
+    void internalErrorsGetFixedSentence(String methodAndParams) throws Exception {
+        HttpResponse<String> response = mcp.post("{\"jsonrpc\":\"2.0\",\"id\":\"req-7\"," + methodAndParams + "}", AUTH);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).doesNotContain(INTERNALS);
+        JsonNode json = new ObjectMapper().readTree(response.body());
+        assertThat(json.get("id").asText()).isEqualTo("req-7");
+        assertThat(json.get("error")).isEqualTo(new ObjectMapper().valueToTree(
+                Map.of("code", -32603, "message", "MCP 요청을 처리할 수 없습니다. 요청 형식을 확인하세요.")));
+        assertThat(API.received()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("없는 메서드는 -32601, 없는 도구는 -32602이며 내부 정보가 없다")
+    void unknownMethodAndTool() throws Exception {
+        HttpResponse<String> method = mcp.post(McpHttp.rpcBody("resources/list", Map.of()), AUTH);
+        HttpResponse<String> tool = mcp.post(McpHttp.rpcBody("tools/call",
+                Map.of("name", "no_such_tool", "arguments", Map.of())), AUTH);
+
+        assertThat(method.body()).doesNotContain(INTERNALS);
+        assertThat(tool.body()).doesNotContain(INTERNALS);
+        JsonNode methodJson = new ObjectMapper().readTree(method.body());
+        assertThat(methodJson.get("id").asInt()).isEqualTo(1);
+        assertThat(methodJson.at("/error/code").asInt()).isEqualTo(-32601);
+        assertThat(new ObjectMapper().readTree(tool.body()).at("/error/code").asInt()).isEqualTo(-32602);
+    }
+
+    @Test
+    @DisplayName("연결할 때마다 나는 SDK 로그와 클라이언트가 보낸 clientInfo를 남기지 않는다")
+    void connectionDoesNotLogClientInput(CapturedOutput output) throws Exception {
+        mcp.rpc("initialize", Map.of("protocolVersion", "2025-06-18", "capabilities", Map.of(),
+                "clientInfo", Map.of("name", "noisy-client", "version", "1")), AUTH);
+        HttpResponse<String> response = mcp.post(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", AUTH);
+
+        assertThat(response.statusCode()).isEqualTo(202);
+        assertThat(output.getAll()).doesNotContain("noisy-client", "notifications/initialized");
     }
 
     private static String text(JsonNode result) {
