@@ -1,6 +1,8 @@
 package com.daram.admin.management.mcpkey;
 
+import com.daram.admin.common.util.HashUtil;
 import com.daram.admin.management.audit.AuditLogService;
+import com.daram.admin.management.security.KeyStrings;
 import com.daram.admin.management.domain.UserEntity;
 import com.daram.admin.management.repository.UserRepository;
 import com.daram.admin.management.security.delegation.CredentialType;
@@ -12,12 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -36,7 +35,6 @@ public class McpKeyService {
     static final String SCOPE_REPORTS_READ = "reports:read";
 
     private static final Pattern KEY = Pattern.compile("^dmk_([A-Za-z0-9]{8})_([A-Za-z0-9]{32})$");
-    private static final String ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final int PREFIX_LEN = 8;
     private static final int SECRET_LEN = 32;
     private static final int MAX_NAME_LEN = 60;
@@ -49,8 +47,6 @@ public class McpKeyService {
     private final AuditLogService auditLogService;
     private final McpKeyProperties properties;
     private final Clock clock;
-
-    private final SecureRandom random = new SecureRandom();
 
     @Transactional
     public IssuedMcpKey issue(Long userId, String name, Set<String> projectKeys, Integer expiryDays, String actor) {
@@ -83,12 +79,12 @@ public class McpKeyService {
 
         String prefix;
         do {
-            prefix = randomString(PREFIX_LEN);
+            prefix = KeyStrings.randomAlphanumeric(PREFIX_LEN);
         } while (keyRepository.findByKeyPrefix(prefix).isPresent());
-        String rawKey = "dmk_" + prefix + "_" + randomString(SECRET_LEN);
+        String rawKey = "dmk_" + prefix + "_" + KeyStrings.randomAlphanumeric(SECRET_LEN);
         Instant expiresAt = now.plus(Duration.ofDays(days));
         McpKeyEntity saved = keyRepository.saveAndFlush(McpKeyEntity.builder()
-                .userId(userId).name(cleanName).keyPrefix(prefix).keyHash(sha256Hex(rawKey))
+                .userId(userId).name(cleanName).keyPrefix(prefix).keyHash(HashUtil.sha256(rawKey))
                 .scopes(Set.of(SCOPE_REPORTS_READ)).projectKeys(requested)
                 .status(McpKeyStatus.ACTIVE).createdAt(now).expiresAt(expiresAt).build());
         auditLogService.log("MCP_KEY_ISSUED", "McpKey", String.valueOf(saved.getId()), actor,
@@ -139,7 +135,7 @@ public class McpKeyService {
         }
         McpKeyEntity key = found.get();
         boolean hashMatches = MessageDigest.isEqual(
-                key.getKeyHash().getBytes(StandardCharsets.UTF_8), sha256Hex(rawKey).getBytes(StandardCharsets.UTF_8));
+                key.getKeyHash().getBytes(StandardCharsets.UTF_8), HashUtil.sha256(rawKey).getBytes(StandardCharsets.UTF_8));
         if (!hashMatches || key.getStatus() != McpKeyStatus.ACTIVE
                 || !Instant.now(clock).isBefore(key.getExpiresAt())) {
             return Optional.empty();
@@ -157,23 +153,6 @@ public class McpKeyService {
 
     private String usernameOf(Long userId) {
         return userRepository.findById(userId).map(UserEntity::getUsername).orElse(null);
-    }
-
-    private String randomString(int len) {
-        StringBuilder sb = new StringBuilder(len);
-        for (int i = 0; i < len; i++) {
-            sb.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
-        }
-        return sb.toString();
-    }
-
-    private static String sha256Hex(String s) {
-        try {
-            return HexFormat.of().formatHex(
-                    MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
     }
 
     private static String jsonArray(Set<String> values) {

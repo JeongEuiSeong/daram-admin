@@ -1,7 +1,9 @@
 package com.daram.admin.management.sdkauth;
 
 import com.daram.admin.common.enums.EnvironmentType;
+import com.daram.admin.common.util.HashUtil;
 import com.daram.admin.management.audit.AuditLogService;
+import com.daram.admin.management.security.KeyStrings;
 import com.daram.admin.management.domain.ProjectEntity;
 import com.daram.admin.management.domain.ProjectStatus;
 import com.daram.admin.management.repository.ProjectRepository;
@@ -12,12 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,7 +28,6 @@ public class SdkKeyService {
 
     private static final Pattern NAME = Pattern.compile("^[a-z0-9-]{3,48}$");
     private static final Pattern KEY = Pattern.compile("^dk_([A-Za-z0-9]{8})_([A-Za-z0-9]{32})$");
-    private static final String ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final int PREFIX_LEN = 8;
     private static final int SECRET_LEN = 32;
     private static final int MIN_GRACE_HOURS = 1;
@@ -42,8 +40,6 @@ public class SdkKeyService {
     private final ProjectRepository projectRepository;
     private final Clock clock;
     private final EntityManager entityManager;
-
-    private final SecureRandom random = new SecureRandom();
 
     @Transactional
     public IssuedKey createClient(String projectKey, EnvironmentType envType, String clientName, String actor) {
@@ -146,7 +142,7 @@ public class SdkKeyService {
         }
         SdkClientKeyEntity key = found.get();
         boolean hashMatches = MessageDigest.isEqual(
-                key.getKeyHash().getBytes(StandardCharsets.UTF_8), sha256Hex(rawKey).getBytes(StandardCharsets.UTF_8));
+                key.getKeyHash().getBytes(StandardCharsets.UTF_8), HashUtil.sha256(rawKey).getBytes(StandardCharsets.UTF_8));
         if (!hashMatches || key.getStatus() == SdkKeyStatus.REVOKED) {
             return Optional.empty();
         }
@@ -179,30 +175,13 @@ public class SdkKeyService {
     private IssuedKey issueKey(SdkClientEntity client, String actor, Instant now) {
         String prefix;
         do {
-            prefix = randomString(PREFIX_LEN);
+            prefix = KeyStrings.randomAlphanumeric(PREFIX_LEN);
         } while (keyRepository.findByKeyPrefix(prefix).isPresent());
-        String rawKey = "dk_" + prefix + "_" + randomString(SECRET_LEN);
+        String rawKey = "dk_" + prefix + "_" + KeyStrings.randomAlphanumeric(SECRET_LEN);
         keyRepository.saveAndFlush(SdkClientKeyEntity.builder()
-                .clientId(client.getId()).keyPrefix(prefix).keyHash(sha256Hex(rawKey))
+                .clientId(client.getId()).keyPrefix(prefix).keyHash(HashUtil.sha256(rawKey))
                 .status(SdkKeyStatus.ACTIVE).createdBy(actor).createdAt(now).build());
         return new IssuedKey(client.getId(), client.getClientName(), prefix, rawKey);
-    }
-
-    private String randomString(int len) {
-        StringBuilder sb = new StringBuilder(len);
-        for (int i = 0; i < len; i++) {
-            sb.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
-        }
-        return sb.toString();
-    }
-
-    private static String sha256Hex(String s) {
-        try {
-            return HexFormat.of().formatHex(
-                    MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
     }
 
     private static String detail(String clientName, String keyPrefix) {
