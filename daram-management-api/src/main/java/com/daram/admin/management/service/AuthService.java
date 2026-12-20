@@ -5,6 +5,7 @@ import com.daram.admin.management.audit.AuditLogService;
 import com.daram.admin.management.domain.*;
 import com.daram.admin.management.dto.AuthDto;
 import com.daram.admin.management.repository.*;
+import com.daram.admin.management.security.policy.DormancyPolicy;
 import com.daram.admin.management.security.policy.PasswordHistoryService;
 import com.daram.admin.management.security.policy.PasswordValidator;
 import com.daram.admin.management.security.policy.TemporaryPasswordGenerator;
@@ -46,9 +47,6 @@ public class AuthService {
     private final PasswordHistoryService passwordHistoryService;
     private final TemporaryPasswordGenerator temporaryPasswordGenerator;
 
-    /** 휴면 전환 기준 (마지막 로그인, 없으면 계정 생성일부터) */
-    static final Duration DORMANT_AFTER = Duration.ofDays(90);
-
     /**
      * 1단계 로그인: ID & PW 검증
      * - 패스워드 5회 오류 시 즉시 LOCKED
@@ -78,18 +76,12 @@ public class AuthService {
             throw new IllegalStateException("90일 동안 로그인하지 않아 계정이 비활성화(휴면)되었습니다. 최고 관리자에게 문의하세요.");
         }
 
-        Instant lastActivity = user.getLastLoginAt() != null ? user.getLastLoginAt() : user.getCreatedAt();
-        if (user.getReactivatedAt() != null && (lastActivity == null || user.getReactivatedAt().isAfter(lastActivity))) {
-            lastActivity = user.getReactivatedAt();
-        }
-        if (lastActivity != null) {
-            if (Duration.between(lastActivity, Instant.now(clock)).compareTo(DORMANT_AFTER) >= 0) {
-                user.setStatus(UserStatus.DORMANT);
-                userRepository.save(user);
-                auditLogService.logWithContext("ACCOUNT_DORMANT_SWITCHED", "User", username, username,
-                        "Switched to DORMANT due to 90 days inactivity", clientIp, userAgent, null, null, null, 403, null, null);
-                throw new IllegalStateException("90일 동안 로그인하지 않아 계정이 비활성화(휴면)되었습니다. 최고 관리자에게 문의하세요.");
-            }
+        if (DormancyPolicy.isPastDormancy(user, Instant.now(clock))) {
+            user.setStatus(UserStatus.DORMANT);
+            userRepository.save(user);
+            auditLogService.logWithContext("ACCOUNT_DORMANT_SWITCHED", "User", username, username,
+                    "Switched to DORMANT due to 90 days inactivity", clientIp, userAgent, null, null, null, 403, null, null);
+            throw new IllegalStateException("90일 동안 로그인하지 않아 계정이 비활성화(휴면)되었습니다. 최고 관리자에게 문의하세요.");
         }
 
         // 3. 비밀번호 검증
