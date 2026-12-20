@@ -48,6 +48,9 @@ public class McpReportController {
     static final Duration FUTURE_SKEW = Duration.ofMinutes(5);
     static final int DEFAULT_LIMIT = 50;
     static final int MAX_LIMIT = 200;
+    static final int MAX_KEY_LEN = 128;
+    /** 이보다 이른 시각은 계산 전에 거부한다(Instant 범위를 벗어나는 연산 방지). */
+    static final Instant EARLIEST = Instant.parse("2000-01-01T00:00:00Z");
 
     private final McpReportService reportService;
     private final DelegatedAccessService delegatedAccessService;
@@ -71,7 +74,7 @@ public class McpReportController {
             @RequestParam(name = "to", required = false) String to,
             HttpServletRequest request) {
         DelegatedPrincipal principal = principal(request);
-        requireText("projectKey", projectKey);
+        requireKey("projectKey", projectKey);
         authorize(request, principal, projectKey);
         EnvironmentType env = parseEnv(envType);
         Instant[] window = parseWindow(from, to);
@@ -89,13 +92,13 @@ public class McpReportController {
             @RequestParam(name = "limit", required = false) String limit,
             HttpServletRequest request) {
         DelegatedPrincipal principal = principal(request);
-        requireText("projectKey", projectKey);
+        requireKey("projectKey", projectKey);
         authorize(request, principal, projectKey);
         EnvironmentType env = parseEnv(envType);
         BatchExecutionStatus st = parseStatus(status);
         Instant[] window = parseWindow(from, to);
         int max = parseLimit(limit);
-        String job = jobKey == null || jobKey.isBlank() ? null : jobKey.trim();
+        String job = jobKey == null || jobKey.isBlank() ? null : requireKey("jobKey", jobKey);
         return reportService.executions(projectKey, env, st, job, window[0], window[1], max);
     }
 
@@ -120,6 +123,16 @@ public class McpReportController {
         if (value == null || value.isBlank()) {
             throw new InvalidParameterException(name + " 파라미터가 필요합니다.");
         }
+    }
+
+    /** 키 문자열: 제어 문자(PostgreSQL 이 0x00 을 거부한다)나 128자 초과는 질의 전에 400. */
+    private static String requireKey(String name, String value) {
+        requireText(name, value);
+        if (value.length() > MAX_KEY_LEN || value.chars().anyMatch(c -> c < 0x20 || c == 0x7f)) {
+            throw new InvalidParameterException(name + " 값이 올바르지 않습니다. 제어 문자 없이 "
+                    + MAX_KEY_LEN + "자 이하여야 합니다.");
+        }
+        return value;
     }
 
     private static EnvironmentType parseEnv(String value) {
@@ -180,17 +193,22 @@ public class McpReportController {
     /** 2026-12-18T00:00:00Z 와 2026-12-18T09:00:00+09:00 형식을 받는다. */
     private static Instant parseInstant(String name, String value) {
         String text = value.trim();
+        Instant parsed;
         try {
-            return Instant.parse(text);
+            parsed = Instant.parse(text);
         } catch (DateTimeParseException ignored) {
             // 오프셋 표기는 아래에서 다시 시도한다.
+            try {
+                parsed = OffsetDateTime.parse(text).toInstant();
+            } catch (DateTimeParseException | ArithmeticException e) {
+                throw new InvalidParameterException(name
+                        + " 형식이 올바르지 않습니다. 예: 2026-12-18T00:00:00Z 또는 2026-12-18T09:00:00+09:00");
+            }
         }
-        try {
-            return OffsetDateTime.parse(text).toInstant();
-        } catch (DateTimeParseException e) {
-            throw new InvalidParameterException(name
-                    + " 형식이 올바르지 않습니다. 예: 2026-12-18T00:00:00Z 또는 2026-12-18T09:00:00+09:00");
+        if (parsed.isBefore(EARLIEST)) {
+            throw new InvalidParameterException(name + " 는 2000-01-01T00:00:00Z 이후여야 합니다.");
         }
+        return parsed;
     }
 
     @ExceptionHandler(DelegatedAccessDeniedException.class)

@@ -2,7 +2,6 @@ package com.daram.admin.management.service;
 
 import com.daram.admin.common.enums.BatchExecutionStatus;
 import com.daram.admin.common.enums.EnvironmentType;
-import com.daram.admin.common.util.MaskingUtil;
 import com.daram.admin.management.domain.BatchJobEntity;
 import com.daram.admin.management.domain.BatchJobExecutionEntity;
 import com.daram.admin.management.domain.ProjectEntity;
@@ -31,7 +30,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.regex.Pattern;
 
 /**
  * MCP 키로 읽는 배치 보고서. 프로젝트 접근 검사는 호출자(컨트롤러)가 끝낸 뒤에 부른다.
@@ -41,18 +39,6 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class McpReportService {
-
-    static final int ERROR_MAX_LEN = 500;
-    private static final String MASK = "********";
-
-    /**
-     * MaskingUtil 은 JSON 필드와 일부 서식(이메일, Bearer 등)만 가리고 자유 문장의 `password=값` 은 가리지 않는다.
-     * 키워드가 이름에 들어간 `이름=값`, `이름: 값` (값은 따옴표 문자열이거나 공백 전까지)을 추가로 가린다.
-     * 공백이 든 따옴표 없는 비밀번호는 첫 단어만 가려진다.
-     */
-    private static final Pattern KEY_VALUE_SECRET = Pattern.compile(
-            "(?i)([\\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|credential|authorization|cvv|cvc)[\\w.-]*"
-                    + "\\s*[=:]\\s*)(\"[^\"]*\"|'[^']*'|\\S+)");
 
     private final ProjectRepository projectRepository;
     private final BatchJobRepository jobRepository;
@@ -129,7 +115,7 @@ public class McpReportService {
                         && e.getErrorMessage() != null && !e.getErrorMessage().isBlank())
                 .max(Comparator.comparing(BatchJobExecutionEntity::getStartedAt)
                         .thenComparing(BatchJobExecutionEntity::getId))
-                .map(e -> sanitizeError(e.getErrorMessage())).orElse(null);
+                .map(e -> ErrorTextSanitizer.sanitize(e.getErrorMessage())).orElse(null);
 
         Optional<BatchJobExecutionEntity> oldestRunning = runningRuns.stream()
                 .min(Comparator.comparing(BatchJobExecutionEntity::getStartedAt));
@@ -179,25 +165,8 @@ public class McpReportService {
         List<McpReportDto.ExecutionItem> items = rows.stream().limit(limit)
                 .map(e -> new McpReportDto.ExecutionItem(e.getExecutionId(), e.getJobKey(), e.getStatus(),
                         e.getTriggerType(), e.getTriggeredBy(), e.getStartedAt(), e.getFinishedAt(),
-                        sanitizeError(e.getErrorMessage())))
+                        ErrorTextSanitizer.sanitize(e.getErrorMessage())))
                 .toList();
         return new McpReportDto.ExecutionsResponse(items, truncated);
-    }
-
-    /** 먼저 가리고 그다음 500자로 자른다(자르는 지점에 비밀 조각이 남지 않게). */
-    static String sanitizeError(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String masked = MaskingUtil.maskAll(raw);
-        masked = KEY_VALUE_SECRET.matcher(masked).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(m.group(1) + MASK));
-        if (masked.length() <= ERROR_MAX_LEN) {
-            return masked;
-        }
-        int end = ERROR_MAX_LEN;
-        if (Character.isHighSurrogate(masked.charAt(end - 1))) {
-            end--;
-        }
-        return masked.substring(0, end);
     }
 }

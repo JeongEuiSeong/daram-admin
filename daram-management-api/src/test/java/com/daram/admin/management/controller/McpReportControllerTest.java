@@ -351,14 +351,34 @@ class McpReportControllerTest {
     }
 
     @Test
-    @DisplayName("토큰, Authorization 헤더, 따옴표 값도 가린다")
+    @DisplayName("현실적인 비밀 표기는 일부도 남기지 않고 가리며 일반 문장은 그대로다")
     void otherSecretShapesAreMasked() throws Exception {
         job("daily-sync");
-        exec("daily-sync", BatchExecutionStatus.FAILED, ago(Duration.ofHours(1)), 3L,
-                "token=AbCdEf123456 Authorization: Bearer eyJhbGciOi.payload.sig api_key: \"K-9988\" pwd='p w' 끝");
-        String body = mvc.perform(api("/batch-executions?projectKey=" + T5 + "&envType=DEV"))
+        List<String> secretErrors = List.of(
+                "token=AbCdEf123456 api_key: \"K-9988\" pwd='p w' 끝",
+                "연결 실패 postgres://root:SECRETVAL@db:5432/app 끝",
+                "연결 실패 postgres://root:SECRETVAL@db.example.com/app 끝",
+                "{'password': 'SECa SECb'} 끝",
+                "{\\\"password\\\":\\\"SECRETVAL\\\"} 끝",
+                "password=\"SECa \\\" SECb\" 끝",
+                "{\"password\":\"SEC\\\"TAIL\"} 끝",
+                "accessKey=SECRETVAL access_key: SECRETVAL private_key=SECRETVAL serviceKey=SECRETVAL 끝",
+                "<password>SECRETVAL</password> 끝",
+                "run --password SECRETVAL 끝",
+                "끝 authorization: ApiKey SECRETVAL",
+                "끝 Authorization: Digest username=\"u\", response=\"SECRETVAL\"",
+                "끝 Authorization: Bearer eyJhbGciOi.payload.sig");
+        for (int i = 0; i < secretErrors.size(); i++) {
+            exec("daily-sync", BatchExecutionStatus.FAILED, ago(Duration.ofMinutes(10 + i)), 3L, secretErrors.get(i));
+        }
+        exec("daily-sync", BatchExecutionStatus.FAILED, ago(Duration.ofMinutes(1)), 3L,
+                "Connection refused: db:5432 after 3 retries; step monkey=banana failed");
+
+        String body = mvc.perform(api("/batch-executions?projectKey=" + T5 + "&envType=DEV&limit=200"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(body).doesNotContain("AbCdEf123456", "eyJhbGciOi", "K-9988", "p w").contains("끝");
+        assertThat(body).doesNotContain("AbCdEf123456", "K-9988", "p w", "SECRETVAL", "SECa", "SECb", "SEC\\",
+                "TAIL", "eyJhbGciOi", "payload");
+        assertThat(body).contains("끝", "Connection refused: db:5432 after 3 retries; step monkey=banana failed");
     }
 
     @Test
@@ -384,6 +404,9 @@ class McpReportControllerTest {
                 "&to=" + now.plus(Duration.ofHours(1)),
                 "&from=abc",
                 "&to=2026-13-45T00:00:00Z",
+                "&to=-1000000000-01-01T00:00:00Z",
+                "&from=-1000000000-01-01T00:00:00Z",
+                "&from=1999-12-31T00:00:00Z&to=2000-01-02T00:00:00Z",
         };
         for (String extra : bad) {
             expectError(api(summaryPath(extra)), 400, "INVALID_PARAMETER");
@@ -393,6 +416,25 @@ class McpReportControllerTest {
                 .andExpect(jsonPath("$.message").value(containsString("from")));
         expectError(api(summaryPath("&to=abc")), 400, "INVALID_PARAMETER")
                 .andExpect(jsonPath("$.message").value(containsString("to")));
+    }
+
+    @Test
+    @DisplayName("제어 문자나 너무 긴 projectKey/jobKey는 질의 전에 400")
+    void controlCharactersAndLongKeysAre400() throws Exception {
+        job("daily-sync");
+        String auth = "Bearer " + key.rawKey();
+        for (String bad : List.of("%00", "a%00b", "a%0Ab", "%7F", "x".repeat(129))) {
+            mvc.perform(get(java.net.URI.create("/api/v1/mcp/batch-summary?projectKey=" + T5 + bad + "&envType=DEV"))
+                            .header("Authorization", auth))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("INVALID_PARAMETER"))
+                    .andExpect(jsonPath("$.message").value(containsString("projectKey")));
+            mvc.perform(get(java.net.URI.create("/api/v1/mcp/batch-executions?projectKey=" + T5
+                            + "&envType=DEV&jobKey=daily" + bad)).header("Authorization", auth))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("INVALID_PARAMETER"))
+                    .andExpect(jsonPath("$.message").value(containsString("jobKey")));
+        }
+        expectError(api("/batch-executions?projectKey=" + "x".repeat(129) + "&envType=DEV"), 400, "INVALID_PARAMETER");
+        assertThat(audits("MCP_KEY_ACCESS_DENIED")).isEmpty();
     }
 
     @Test
