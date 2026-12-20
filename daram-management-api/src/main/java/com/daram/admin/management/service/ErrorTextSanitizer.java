@@ -2,17 +2,21 @@ package com.daram.admin.management.service;
 
 import com.daram.admin.common.util.MaskingUtil;
 
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 실행 오류 메시지를 MCP 응답에 내보내기 전에 가리고 자른다. 순서는 항상 "제한 → 가리기 → 자르기"다.
+ * 실행 오류 메시지를 MCP 응답에 내보내기 전에 가리고 자른다. 순서: 제한 → 우리 규칙 → 긴 덩어리 줄이기 → maskAll → 자르기.
  * <ul>
  *   <li>원문은 4,000자로 제한하고, 잘린 끝의 미완성 토큰은 버린다(반쪽짜리 비밀이 남지 않게).</li>
- *   <li>공백 없이 200자를 넘는 덩어리는 통째로 생략한다. 불투명한 긴 문자열은 보고에 쓸모가 없고,
- *       MaskingUtil 의 정규식(이메일 등)이 긴 덩어리에서 제곱 시간이 걸리는 것도 막는다.</li>
- *   <li>우리 규칙의 정규식은 모두 선형이다(소유적 수량자, 이름 검사는 매치 뒤 코드에서).</li>
+ *   <li>우리 규칙은 이름이 보이는 원문에 먼저 적용한다(긴 덩어리를 먼저 줄이면 이름이 사라져 값이 남는다).
+ *       정규식은 모두 선형이다(소유적 수량자, 시작 위치 제한, 이름 판단은 매치 뒤 코드에서).</li>
+ *   <li>공백 없이 200자를 넘는 덩어리는 maskAll(이메일 정규식이 긴 덩어리에서 제곱 시간) 전에
+ *       앞 150자 안의 마지막 구분자까지만 남기고 생략 표시를 붙인다. 구분자 뒤는 통째로 버리므로
+ *       구분자를 넘나드는 이메일·토큰 조각이 남지 않는다.</li>
  * </ul>
  * 알려진 한계: 따옴표 없는 값에 공백이 들어 있으면(예: {@code password=abc def}) 첫 단어만 가려진다.
  * 이름 없는 비밀(키 라벨 없는 임의 문자열)은 가릴 수 없다.
@@ -22,13 +26,16 @@ public final class ErrorTextSanitizer {
     static final int ERROR_MAX_LEN = 500;
     static final int RAW_MAX_LEN = 4_000;
     static final int MAX_RUN_LEN = 200;
+    static final int RUN_HEAD_LEN = 150;
     private static final String MASK = "********";
     private static final String OMITTED = "[긴 문자열 생략]";
 
-    private static final Pattern LONG_RUN = Pattern.compile("\\S{" + (MAX_RUN_LEN + 1) + ",}");
-
     /** scheme://user:password@host 의 사용자 정보. */
-    private static final Pattern URL_USERINFO = Pattern.compile("([a-zA-Z][a-zA-Z0-9+.\\-]*+://)[^\\s/?#]*@");
+    private static final Pattern URL_USERINFO = Pattern.compile(
+            "(?<![a-zA-Z0-9+.\\-])([a-zA-Z][a-zA-Z0-9+.\\-]*+://)[^\\s/?#]*@");
+
+    /** Bearer/Basic 자격 증명(헤더 이름 없이 나온 경우). */
+    private static final Pattern SCHEME_CREDENTIAL = Pattern.compile("(?i)(?<!\\w)(bearer|basic)\\s++\\S++");
 
     /** Authorization 계열 헤더는 이름 뒤 줄 끝까지(스킴과 값이 여럿일 수 있다). */
     private static final Pattern AUTH_HEADER = Pattern.compile(
@@ -43,21 +50,27 @@ public final class ErrorTextSanitizer {
     private static final Pattern NAME_SEPARATOR = Pattern.compile(
             "(?<![\\w.-])(?:\\\\?[\"'])?([\\w.-]++)(?:\\\\?[\"'])?\\s*+[=:]\\s*+");
 
-    /** 구분자 뒤의 값: 이스케이프된 JSON 문자열, 큰따옴표, 작은따옴표(백슬래시 이스케이프 허용), 공백 전까지. */
+    /**
+     * 구분자 뒤의 값: 이스케이프된 JSON 문자열(\"), 큰따옴표, 작은따옴표(백슬래시 이스케이프 허용), 공백 전까지.
+     * 따옴표를 열고 닫지 않으면 글 끝까지가 값이다(\z).
+     */
     private static final Pattern VALUE = Pattern.compile(
-            "\\\\\"(?:(?!\\\\\")[\\s\\S])*+\\\\\""
-                    + "|\"(?:[^\"\\\\]|\\\\[\\s\\S])*+\""
-                    + "|'(?:[^'\\\\]|\\\\[\\s\\S])*+'"
+            "\\\\\"(?:(?!\\\\\")[\\s\\S])*+(?:\\\\\"|\\z)"
+                    + "|\"(?:[^\"\\\\]|\\\\[\\s\\S])*+(?:\"|\\z)"
+                    + "|'(?:[^'\\\\]|\\\\[\\s\\S])*+(?:'|\\z)"
                     + "|\\S++");
 
     private static final Pattern NAME_PARTS = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|[_.\\-]+");
 
-    private static final Set<String> SECRET_WORDS = Set.of(
-            "password", "passwd", "pwd", "passphrase", "secret", "secrets", "token", "tokens",
-            "credential", "credentials", "apikey", "accesskey", "privatekey", "servicekey", "secretkey",
-            "signingkey", "encryptionkey", "cvv", "cvc");
-    private static final Set<String> KEY_QUALIFIERS = Set.of(
-            "api", "access", "private", "service", "secret", "signing", "encryption");
+    private static final Pattern SEPARATORS = Pattern.compile("[_.\\-]+");
+
+    /** 이름 어디에 들어 있어도 비밀로 보는 낱말(PGPASSWORD, dbpassword, authtoken, password1 ...). 소문자, 구분자 제거 기준. */
+    private static final List<String> SECRET_SUBSTRINGS = List.of(
+            "password", "passwd", "pwd", "passphrase", "secret", "token", "credential",
+            "apikey", "accesskey", "privatekey", "servicekey", "signingkey", "encryptionkey",
+            "securitycode", "accountnumber", "accountno", "pincode");
+    /** 짧아서 다른 낱말에 섞이기 쉬운 이름은 단어 단위로만 본다(errno 속 rrn, monkey 속 key 를 건드리지 않는다). */
+    private static final Set<String> SECRET_PARTS = Set.of("cvv", "cvc", "ssn", "rrn", "jumin", "pin");
 
     private ErrorTextSanitizer() {
     }
@@ -66,14 +79,56 @@ public final class ErrorTextSanitizer {
         if (raw == null) {
             return null;
         }
-        String text = LONG_RUN.matcher(bound(raw)).replaceAll(OMITTED);
+        String text = bound(raw);
         text = URL_USERINFO.matcher(text).replaceAll("$1" + MASK + "@");
         text = AUTH_HEADER.matcher(text).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + MASK));
+        text = SCHEME_CREDENTIAL.matcher(text).replaceAll("$1 " + MASK);
         text = maskXmlElements(text);
         text = maskCliOptions(text);
         text = maskNamedValues(text);
-        text = MaskingUtil.maskAll(text);
+        text = MaskingUtil.maskAll(shortenLongRuns(text));
         return cut(text);
+    }
+
+    /** 공백 없는 200자 초과 덩어리를, 앞 150자 안의 마지막 구분자 앞까지 + 생략 표시로 바꾼다. 선형. */
+    private static String shortenLongRuns(String text) {
+        StringBuilder out = null;
+        int copied = 0;
+        int i = 0;
+        int n = text.length();
+        while (i < n) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                i++;
+                continue;
+            }
+            int start = i;
+            while (i < n && !Character.isWhitespace(text.charAt(i))) {
+                i++;
+            }
+            if (i - start > MAX_RUN_LEN) {
+                if (out == null) {
+                    out = new StringBuilder(n);
+                }
+                out.append(text, copied, start).append(text, start, start + headLength(text, start)).append(OMITTED);
+                copied = i;
+            }
+        }
+        return out == null ? text : out.append(text, copied, n).toString();
+    }
+
+    /** run[0, RUN_HEAD_LEN] 안의 마지막 구분자 위치(그 문자는 제외). 없으면 0. */
+    private static int headLength(String text, int start) {
+        for (int k = RUN_HEAD_LEN; k > 0; k--) {
+            if (isDelimiter(text.charAt(start + k))) {
+                return k;
+            }
+        }
+        return 0;
+    }
+
+    /** 이메일·토큰·숫자 서식에 쓰이는 글자(영숫자 . _ + - @)가 아닌 문장부호. */
+    private static boolean isDelimiter(char c) {
+        return "/?&=,;:()[]{}<>\"'\\|#%~!*^`$".indexOf(c) >= 0;
     }
 
     /** 4,000자로 제한. 잘렸다면 끝의 공백 없는 미완성 덩어리도 버린다. */
@@ -123,7 +178,7 @@ public final class ErrorTextSanitizer {
             }
             value.region(name.end(), text.length());
             if (value.lookingAt()) {
-                out.append(text, copied, name.end()).append(MASK);
+                out.append(text, copied, name.end()).append(maskedValue(value.group()));
                 copied = value.end();
                 pos = value.end();
             }
@@ -131,15 +186,30 @@ public final class ErrorTextSanitizer {
         return out.append(text, copied, text.length()).toString();
     }
 
-    /** 이름을 단어로 쪼개(snake/kebab/camelCase) 단어 단위로 판단한다. monkey 처럼 key 가 들어있기만 한 이름은 비밀이 아니다. */
+    /** 값을 MASK 로 바꾸되 값을 감싼 따옴표는 그대로 둔다(JSON 이 유효하게 남는다). 닫는 따옴표가 없으면 열기만 남긴다. */
+    private static String maskedValue(String value) {
+        String quote = value.startsWith("\\\"") ? "\\\"" : value.startsWith("\"") ? "\"" : value.startsWith("'") ? "'" : "";
+        if (quote.isEmpty()) {
+            return MASK;
+        }
+        boolean closed = value.length() >= 2 * quote.length() && value.endsWith(quote);
+        return quote + MASK + (closed ? quote : "");
+    }
+
+    /**
+     * 비밀 이름 판단. 긴 낱말(password, token, secret ...)은 이름 어디에 있어도 비밀이고,
+     * 짧은 낱말(ssn, pin ...)은 이름을 snake/kebab/camelCase 로 쪼갠 단어와 같을 때만 비밀이다.
+     * monkey=banana 처럼 key 만 들어 있는 이름은 비밀이 아니다.
+     */
     private static boolean isSecretName(String name) {
-        String[] parts = NAME_PARTS.split(name);
-        for (int i = 0; i < parts.length; i++) {
-            String p = parts[i].toLowerCase(java.util.Locale.ROOT);
-            if (SECRET_WORDS.contains(p)) {
+        String squashed = SEPARATORS.matcher(name).replaceAll("").toLowerCase(Locale.ROOT);
+        for (String word : SECRET_SUBSTRINGS) {
+            if (squashed.contains(word)) {
                 return true;
             }
-            if (p.equals("key") && i > 0 && KEY_QUALIFIERS.contains(parts[i - 1].toLowerCase(java.util.Locale.ROOT))) {
+        }
+        for (String part : NAME_PARTS.split(name)) {
+            if (SECRET_PARTS.contains(part.toLowerCase(Locale.ROOT))) {
                 return true;
             }
         }

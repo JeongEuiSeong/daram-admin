@@ -92,12 +92,82 @@ class ErrorTextSanitizerTest {
         List<String> hostile = List.of(
                 "token".repeat(2000), "a".repeat(10_000), "password".repeat(1250),
                 "\"".repeat(10_000), "\\".repeat(10_000), "password=\"".repeat(1000),
-                "a@".repeat(5000), "://".repeat(3000));
+                "a@".repeat(5000), "://".repeat(3000),
+                "a".repeat(200) + " ", ("b".repeat(200) + " ").repeat(50), "=".repeat(10_000), "a=".repeat(5000),
+                "'".repeat(10_000), "\\\"".repeat(5000), "@".repeat(10_000), "password=\"" + "pin ".repeat(2500),
+                "\"" + "pin ".repeat(2500), "x=\"" + "pin ".repeat(2500), "--password ".repeat(900),
+                "Bearer ".repeat(1500), "<a>".repeat(3000), "<password>".repeat(1000));
         assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
             for (int i = 0; i < 200; i++) {
                 String out = ErrorTextSanitizer.sanitize(hostile.get(i % hostile.size()));
                 assertThat(out.length()).isLessThanOrEqualTo(500);
             }
         });
+    }
+
+    private static final String X = "a".repeat(190);
+
+    @Test
+    @DisplayName("긴 덩어리 안의 비밀도 이름이 살아 있는 동안 가린다")
+    void secretsInsideLongRunsAreMasked() {
+        assertMasked("{\"url\":\"" + X + "\",\"Authorization\":\"Bearer SECRETVAL\"}", "SECRETVAL");
+        assertMasked("{\"url\":\"" + X + "\",\"password\": \"SECRETVAL\"}", "SECRETVAL");
+        assertMasked("{\"url\":\"" + X + "\",\"password\":\"SECa SECb\"}", "SECa", "SECb");
+        assertMasked(X + ",--password SECRETVAL", "SECRETVAL");
+        assertMasked("호출 Bearer SECRETVAL 거부, basic SECRETVAL2 거부", "SECRETVAL");
+    }
+
+    @Test
+    @DisplayName("한 단어로 붙여 쓴 비밀 이름도 가린다")
+    void oneWordNames() {
+        for (String name : List.of("PGPASSWORD=", "dbpassword=", "DBPassword=", "mypassword=", "clientsecret=",
+                "accesstoken: ", "authtoken: ", "password1=", "MY_API_KEY=", "apikey=")) {
+            assertMasked("접속 " + name + "SECRETVAL 끝", "SECRETVAL");
+        }
+        assertThat(ErrorTextSanitizer.sanitize("step monkey=banana keyboard=azerty")).isEqualTo("step monkey=banana keyboard=azerty");
+    }
+
+    @Test
+    @DisplayName("값의 따옴표는 그대로 두어 JSON이 유효하고 필드명 마스킹도 이어진다")
+    void quotesArePreserved() {
+        String out = ErrorTextSanitizer.sanitize("{\"password\":\"p\",\"ssn\":\"SECRETVAL\",\"securityCode\":\"SECRETVAL\"}");
+        assertThat(out).doesNotContain("SECRETVAL").contains("\"password\":\"********\"");
+        assertThat(ErrorTextSanitizer.sanitize("pwd='abc' x")).isEqualTo("pwd='********' x");
+        String longJson = "{\"password\":\"p\",\"ssn\":\"SECRETVAL\",\"securityCode\":\"SECRETVAL\",\"note\":\"" + X + X + "\"}";
+        assertMasked(longJson, "SECRETVAL");
+    }
+
+    @Test
+    @DisplayName("긴 덩어리는 앞부분을 남기고 생략 표시를 붙인다")
+    void longRunKeepsHead() {
+        String body = "{\"timestamp\":\"2026-12-20T01:00:00.000+00:00\",\"status\":500,\"error\":\"Internal_Server_Error\","
+                + "\"message\":\"" + "m".repeat(120) + "\",\"path\":\"/api/v1/mcp/batch-summary\"}";
+        assertThat(body.length()).isBetween(230, 300);
+        assertThat(ErrorTextSanitizer.sanitize(body)).contains("\"status\":500", "Internal_Server_Error", "[긴 문자열 생략]");
+
+        String serviceKey = "Kx9Zq".repeat(19) + "Kx9Z";
+        assertThat(serviceKey).hasSize(99);
+        String url = "GET https://api.example.org/v1/items/search?serviceKey=" + serviceKey + "&page=1&size=10&q=" + "z".repeat(120);
+        String out = ErrorTextSanitizer.sanitize(url);
+        assertThat(out).contains("api.example.org/v1/items/search").doesNotContain("Kx9Zq");
+    }
+
+    @Test
+    @DisplayName("잘린 앞부분이 이메일 등 가려질 값의 조각을 드러내지 않는다")
+    void cutHeadNeverExposesPartialValues() {
+        String run = "u/" + "x".repeat(125) + "/alice.smith@example.com/" + "z".repeat(100);
+        String out = ErrorTextSanitizer.sanitize(run);
+        assertThat(out).contains("x".repeat(100)).doesNotContain("alice", "smith", "@exa");
+        String insideHead = "u/" + "x".repeat(20) + "/alice.smith@example.com/" + "z".repeat(200);
+        assertThat(ErrorTextSanitizer.sanitize(insideHead)).doesNotContain("alice.smith").contains("x".repeat(20));
+    }
+
+    @Test
+    @DisplayName("닫는 따옴표가 없으면 글 끝까지 가린다")
+    void unclosedQuoteMasksToEnd() {
+        assertMasked("password=\"SECa SECb", "SECa", "SECb");
+        assertMasked("{\"password\":\"SECa SECb 그리고 SECc", "SECa", "SECb", "SECc");
+        assertMasked("pwd='SECa SECb", "SECa", "SECb");
+        assertMasked("{\\\"password\\\":\\\"SECa SECb", "SECa", "SECb");
     }
 }
