@@ -30,16 +30,22 @@ public final class ErrorTextSanitizer {
     private static final String MASK = "********";
     private static final String OMITTED = "[긴 문자열 생략]";
 
-    /** scheme://user:password@host 의 사용자 정보. */
-    private static final Pattern URL_USERINFO = Pattern.compile(
-            "(?<![a-zA-Z0-9+.\\-])([a-zA-Z][a-zA-Z0-9+.\\-]*+://)[^\\s/?#]*@");
+    /**
+     * ://user:password@host 의 사용자 정보. 스킴 앞 글자(숫자, ANSI 색 코드 등)와 무관하게 "://" 에서 시작하므로
+     * 시작 위치가 "://" 출현마다 한 번뿐이고, 사용자 정보는 / ? # 공백 따옴표 앞에서 끝나 선형이다.
+     */
+    private static final Pattern URL_USERINFO = Pattern.compile("(://)[^\\s/?#\"'<>\\\\]*@");
 
-    /** Bearer/Basic 자격 증명(헤더 이름 없이 나온 경우). */
-    private static final Pattern SCHEME_CREDENTIAL = Pattern.compile("(?i)(?<!\\w)(bearer|basic)\\s++\\S++");
+    /**
+     * Bearer/Basic 자격 증명(헤더 이름 없이 나온 경우). 자격 증명은 토큰 글자로만 이루어져 따옴표, 쉼표, 중괄호에서 멈춘다.
+     * 바로 뒤에 [=:] 가 오면 그 단어는 값이 아니라 이름이다("Bearer token: X"): 비밀 이름이면 건드리지 않고 이름 규칙에 맡긴다.
+     */
+    private static final Pattern SCHEME_CREDENTIAL = Pattern.compile(
+            "(?i)(?<!\\w)(bearer|basic)\\s++([A-Za-z0-9._~+/\\-]++)(=*)(\\s*+[=:])?");
 
-    /** Authorization 계열 헤더는 이름 뒤 줄 끝까지(스킴과 값이 여럿일 수 있다). */
+    /** Authorization 계열 헤더(X-Authorization, Proxy-Authorization 포함)는 이름 뒤 줄 끝까지(스킴과 값이 여럿일 수 있다). */
     private static final Pattern AUTH_HEADER = Pattern.compile(
-            "(?i)(?<![\\w.-])((?:proxy-)?authorization(?:\\\\?[\"'])?\\s*+[=:]\\s*+)[^\\r\\n]*+");
+            "(?i)(authorization(?:\\\\?[\"'])?\\s*+[=:]\\s*+)[^\\r\\n]*+");
 
     private static final Pattern XML_ELEMENT = Pattern.compile("<([\\w.-]++)>([^<]*+)</\\1>");
 
@@ -51,6 +57,15 @@ public final class ErrorTextSanitizer {
             "(?<![\\w.-])(?:\\\\?[\"'])?([\\w.-]++)(?:\\\\?[\"'])?\\s*+[=:]\\s*+");
 
     /**
+     * 따옴표 없는 값: 공백 전까지. 단, 다음 이름이 시작되는 곳(쉼표/세미콜론/& 뒤에 이름과 구분자가 오는 곳)과
+     * JSON 을 닫는 }, ] 앞에서는 멈춘다 — 그래야 뒤따르는 비밀의 이름이 값에 먹히지 않는다.
+     * password=abc,def 처럼 쉼표 뒤에 이름 구분자가 없으면 값의 일부로 보고 전부 가린다.
+     */
+    private static final String UNQUOTED =
+            "(?:(?![,;&]\\s*+(?:\\\\?[\"'])?[\\w.-]++(?:\\\\?[\"'])?\\s*+[=:])"
+                    + "(?![}\\]](?:[\\s,}\\]\"']|\\z))\\S)++";
+
+    /**
      * 구분자 뒤의 값: 이스케이프된 JSON 문자열(\"), 큰따옴표, 작은따옴표(백슬래시 이스케이프 허용), 공백 전까지.
      * 따옴표를 열고 닫지 않으면 글 끝까지가 값이다(\z).
      */
@@ -58,7 +73,7 @@ public final class ErrorTextSanitizer {
             "\\\\\"(?:(?!\\\\\")[\\s\\S])*+(?:\\\\\"|\\z)"
                     + "|\"(?:[^\"\\\\]|\\\\[\\s\\S])*+(?:\"|\\z)"
                     + "|'(?:[^'\\\\]|\\\\[\\s\\S])*+(?:'|\\z)"
-                    + "|\\S++");
+                    + "|" + UNQUOTED);
 
     private static final Pattern NAME_PARTS = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|[_.\\-]+");
 
@@ -68,9 +83,11 @@ public final class ErrorTextSanitizer {
     private static final List<String> SECRET_SUBSTRINGS = List.of(
             "password", "passwd", "pwd", "passphrase", "secret", "token", "credential",
             "apikey", "accesskey", "privatekey", "servicekey", "signingkey", "encryptionkey",
-            "securitycode", "accountnumber", "accountno", "pincode");
+            "securitycode", "accountnumber", "accountno", "pincode", "authkey", "signature");
     /** 짧아서 다른 낱말에 섞이기 쉬운 이름은 단어 단위로만 본다(errno 속 rrn, monkey 속 key 를 건드리지 않는다). */
-    private static final Set<String> SECRET_PARTS = Set.of("cvv", "cvc", "ssn", "rrn", "jumin", "pin");
+    private static final Set<String> SECRET_PARTS = Set.of("cvv", "cvc", "ssn", "rrn", "jumin", "pin",
+            "pass", "dbpass", "userpass", "mypass", "pgpass");
+    private static final Pattern TRAILING_DIGITS = Pattern.compile("\\d+$");
 
     private ErrorTextSanitizer() {
     }
@@ -82,7 +99,7 @@ public final class ErrorTextSanitizer {
         String text = bound(raw);
         text = URL_USERINFO.matcher(text).replaceAll("$1" + MASK + "@");
         text = AUTH_HEADER.matcher(text).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + MASK));
-        text = SCHEME_CREDENTIAL.matcher(text).replaceAll("$1 " + MASK);
+        text = maskSchemeCredentials(text);
         text = maskXmlElements(text);
         text = maskCliOptions(text);
         text = maskNamedValues(text);
@@ -154,6 +171,17 @@ public final class ErrorTextSanitizer {
         return text.substring(0, end);
     }
 
+    private static String maskSchemeCredentials(String text) {
+        return SCHEME_CREDENTIAL.matcher(text).replaceAll(m -> {
+            // 뒤따르는 = 는 base64 패딩일 수도, "credential=값" 의 구분자일 수도 있다. 비밀 이름이면 구분자로 보고 이름 규칙에 맡긴다.
+            boolean labelFollows = !m.group(3).isEmpty() || m.group(4) != null;
+            if (labelFollows && isSecretName(m.group(2))) {
+                return Matcher.quoteReplacement(m.group());
+            }
+            return Matcher.quoteReplacement(m.group(1) + " " + MASK + (m.group(4) != null ? m.group(4) : ""));
+        });
+    }
+
     private static String maskXmlElements(String text) {
         return XML_ELEMENT.matcher(text).replaceAll(m -> Matcher.quoteReplacement(isSecretName(m.group(1))
                 ? "<" + m.group(1) + ">" + MASK + "</" + m.group(1) + ">" : m.group()));
@@ -173,17 +201,44 @@ public final class ErrorTextSanitizer {
         int pos = 0;
         while (pos < text.length() && name.find(pos)) {
             pos = name.end();
-            if (!isSecretName(name.group(1))) {
+            if (!isSecretName(name.group(1)) && !isUrlKeyParameter(text, name.start(1), name.group(1))) {
                 continue;
             }
             value.region(name.end(), text.length());
             if (value.lookingAt()) {
-                out.append(text, copied, name.end()).append(maskedValue(value.group()));
-                copied = value.end();
-                pos = value.end();
+                int end = value.end();
+                int maskFrom = name.end();
+                String masked = maskedValue(value.group());
+                // "token=Bearer X", "sig= Basic 'X'": 스킴 낱말 뒤의 실제 값까지 가린다(스킴은 그대로 둔다).
+                if (value.group().equalsIgnoreCase("bearer") || value.group().equalsIgnoreCase("basic")) {
+                    int k = end;
+                    while (k < text.length() && Character.isWhitespace(text.charAt(k))) {
+                        k++;
+                    }
+                    if (k > end) {
+                        value.region(k, text.length());
+                        if (value.lookingAt()) {
+                            out.append(text, copied, k);
+                            masked = maskedValue(value.group());
+                            end = value.end();
+                            maskFrom = -1;
+                        }
+                    }
+                }
+                if (maskFrom >= 0) {
+                    out.append(text, copied, maskFrom);
+                }
+                out.append(masked);
+                copied = end;
+                pos = end;
             }
         }
         return out.append(text, copied, text.length()).toString();
+    }
+
+    /** 이름 그대로 key 인 URL 쿼리 매개변수(?key= / &key=). 일반 문장 속 key= 는 비밀로 보지 않는다. */
+    private static boolean isUrlKeyParameter(String text, int nameStart, String name) {
+        return name.equalsIgnoreCase("key") && nameStart > 0 && "?&".indexOf(text.charAt(nameStart - 1)) >= 0;
     }
 
     /** 값을 MASK 로 바꾸되 값을 감싼 따옴표는 그대로 둔다(JSON 이 유효하게 남는다). 닫는 따옴표가 없으면 열기만 남긴다. */
@@ -209,7 +264,7 @@ public final class ErrorTextSanitizer {
             }
         }
         for (String part : NAME_PARTS.split(name)) {
-            if (SECRET_PARTS.contains(part.toLowerCase(Locale.ROOT))) {
+            if (SECRET_PARTS.contains(TRAILING_DIGITS.matcher(part.toLowerCase(Locale.ROOT)).replaceAll(""))) {
                 return true;
             }
         }
