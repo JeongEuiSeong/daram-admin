@@ -414,6 +414,48 @@ class ErrorTextSanitizerTest {
                 .isEqualTo("https://********@git.example/repo");
     }
 
+    @Test
+    @DisplayName("예외 클래스 이름에 token 등이 들어 있어도 설명 문장은 읽힌다")
+    void exceptionMessagesStayReadable() {
+        for (String prefix : List.of("", "Caused by: ", "org.springframework.security.authentication.",
+                "Caused by: org.springframework.security.authentication.")) {
+            for (String text : List.of(
+                    "InvalidTokenException: JWT expired at 2026-12-18T00:00:00Z",
+                    "BadCredentialsException: Bad credentials",
+                    "SignatureException: JWT signature does not match locally computed signature",
+                    "ClientAuthorizationException: [invalid_grant] Refresh token expired",
+                    "AuthorizationDeniedException: Access Denied",
+                    "InvalidTokenError: token expired")) {
+                assertThat(ErrorTextSanitizer.sanitize(prefix + text)).isEqualTo(prefix + text);
+            }
+            assertThat(ErrorTextSanitizer.sanitize(prefix
+                    + "SQLInvalidAuthorizationSpecException: Access denied for user 'app'@'db' (using password: YES)"))
+                    .startsWith(prefix + "SQLInvalidAuthorizationSpecException: Access denied for user 'app'@'db' (using password: ");
+        }
+    }
+
+    @Test
+    @DisplayName("예외 메시지가 비밀로 시작하거나 이름 붙은 비밀을 담으면 가린다")
+    void secretsInExceptionMessagesAreMasked() {
+        for (String prefix : List.of("", "Caused by: ", "org.springframework.security.authentication.")) {
+            for (String text : List.of(
+                    "InvalidTokenException: SECRETVAL",
+                    "InvalidTokenException: SECRETVAL\n\tat com.daram.A.b(A.java:3)",
+                    "InvalidTokenException: eyJ0.SECRETVAL is expired",
+                    "InvalidTokenException: Bearer SECRETVAL",
+                    "InvalidTokenException: Bearer SECRETVAL is expired",
+                    "InvalidTokenException: token=SECRETVAL rejected",
+                    "InvalidTokenException: JWT rejected, token=SECRETVAL",
+                    "BadCredentialsException: password: SECRETVAL",
+                    "InvalidTokenException: \"SECRETVAL\"",
+                    "InvalidTokenException: [SECRETVAL] is expired",
+                    "lastTokenError=SECRETVAL is set",
+                    "tokenError: SECRETVAL is set")) {
+                assertMasked(prefix + text, "SECRETVAL");
+            }
+        }
+    }
+
     // ---- 무작위 조합 ----
 
     /** "ZQ"로 시작하는 비밀. 절반은 자격 증명에 흔한 특수문자로 이어 붙인 두 조각이다. */

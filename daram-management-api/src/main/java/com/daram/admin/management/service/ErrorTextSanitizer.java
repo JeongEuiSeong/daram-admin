@@ -31,6 +31,8 @@ import java.util.regex.Pattern;
  *   <li>따옴표 없는 값이 여러 줄일 때 둘째 줄부터(예: PEM 개인 키 본문).</li>
  *   <li>따옴표나 태그로 닫힌 값 뒤에 이름 없이 이어지는 비밀(예: {@code password="a", SECRET}).</li>
  *   <li>성공 건수(pass=10 fail=2)나 메서드 모양(signature: run(String))으로 적힌 값.</li>
+ *   <li>비밀 낱말이 든 예외 이름 뒤의 설명 문장에 이름 없이 든 비밀. 첫 낱말이 글자만으로 되어 있고 뒤에 글이 이어지면
+ *       설명으로 본다(예: {@code InvalidTokenException: abcdef is expired} 의 abcdef).</li>
  *   <li>따옴표나 구분자 자체가 인코딩된 표기(%3D, &amp;quot;, {@literal \}u003d).</li>
  *   <li>사용자 정보 안에 / ? # 큰따옴표, 백슬래시가 그대로 든 URL.</li>
  * </ul>
@@ -72,6 +74,13 @@ public final class ErrorTextSanitizer {
 
     /** "(TokenService.java:42)" 의 줄 번호. */
     private static final Pattern LINE_NUMBER = Pattern.compile("\\d++\\)");
+
+    /** 예외 클래스 이름(패키지 포함 가능): InvalidTokenException, a.b.BadCredentialsException ... */
+    private static final Pattern EXCEPTION_NAME = Pattern.compile("(?:[\\w-]++\\.)*+[A-Z]\\w*(?:Exception|Error)");
+
+    /** "예외이름: 설명 문장"의 설명: 글자만으로 된 낱말이나 [소문자_코드]로 시작하고 같은 줄에 글이 더 이어진다. */
+    private static final Pattern EXCEPTION_MESSAGE = Pattern.compile(
+            "[ \\t]*+(?!(?i:bearer|basic)\\b)(?:[A-Za-z]++|\\[[a-z_]++])[ \\t]++\\S");
 
     /** 백슬래시 바로 뒤에서 시작한 이름에 섞여 들어온 이스케이프 글자({@literal \}n, {@literal \}u0026 ...). */
     private static final Pattern ESCAPE_LETTERS = Pattern.compile("^(?:u[0-9a-fA-F]{4}|[nrt])");
@@ -213,7 +222,7 @@ public final class ErrorTextSanitizer {
     private record Label(String name, int valueStart, String quote, boolean secret) {
     }
 
-    /** 왼쪽에서 오른쪽으로 한 번 훑으며 비밀 값을 가린 글을 만든다. 모든 이동은 앞으로만 가므로 선형이다. */
+    /** 왼쪽에서 오른쪽으로 한 번 훑으며 비밀 값을 가린 글을 만든다. 비용은 엄밀한 선형이 아니라 4,000자 제한으로 묶인다. */
     private static final class Scan {
 
         private final String s;
@@ -559,11 +568,12 @@ public final class ErrorTextSanitizer {
                     || s.startsWith("\\u0026", start - 1) || s.startsWith("\\u003f", start - 1));
         }
 
-        /** 비밀 이름이지만 값의 모양으로 보아 비밀이 아닌 경우: 성공 건수, 메서드 모양, 스택 트레이스의 줄 번호. */
+        /** 비밀 이름이지만 값의 모양으로 보아 비밀이 아닌 경우: 성공 건수, 메서드 모양, 스택 트레이스의 줄 번호, 예외 설명. */
         private boolean isOrdinaryUse(String name, int valueStart, int limit) {
             Pattern ordinary = name.equalsIgnoreCase("pass") ? PASS_COUNT
                     : name.equalsIgnoreCase("signature") ? METHOD_SHAPE
-                    : name.endsWith(".java") || name.endsWith(".kt") ? LINE_NUMBER : null;
+                    : name.endsWith(".java") || name.endsWith(".kt") ? LINE_NUMBER
+                    : s.charAt(valueStart - 1) == ':' && EXCEPTION_NAME.matcher(name).matches() ? EXCEPTION_MESSAGE : null;
             return ordinary != null && ordinary.matcher(s).region(valueStart, limit).lookingAt();
         }
 
