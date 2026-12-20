@@ -98,13 +98,23 @@ class ErrorTextSanitizerTest {
                 "token".repeat(2000), "a".repeat(10_000), "password".repeat(1250),
                 "\"".repeat(10_000), "\\".repeat(10_000), "password=\"".repeat(1000),
                 "a@".repeat(5000), "://".repeat(3000),
+                "Bearer '".repeat(1200), "Basic a:".repeat(1200), "token=Bearer ".repeat(800), "a=\"".repeat(3000),
+                "a='b=\"".repeat(1500), "password=" + "a:".repeat(5000), "password=" + "(".repeat(5000),
+                "password=" + "a ".repeat(5000), "a" + " ".repeat(10_000), "password" + " ".repeat(10_000),
+                "password=" + "<token>".repeat(1500), "<token ".repeat(1500), "password=" + "\\".repeat(10_000),
+                "password=" + " \\\"".repeat(3000), "://a@".repeat(2000), "://" + "'@".repeat(5000),
+                "password=x" + " '".repeat(5000), "--a ".repeat(2500), "password=|token=".repeat(600),
+                "\n".repeat(10_000), "password=\n".repeat(1000), "pass=1 ".repeat(1500), "signature: a(".repeat(800),
                 "a".repeat(200) + " ", ("b".repeat(200) + " ").repeat(50), "=".repeat(10_000), "a=".repeat(5000),
                 "'".repeat(10_000), "\\\"".repeat(5000), "@".repeat(10_000), "password=\"" + "pin ".repeat(2500),
                 "\"" + "pin ".repeat(2500), "x=\"" + "pin ".repeat(2500), "--password ".repeat(900),
                 "Bearer ".repeat(1500), "<a>".repeat(3000), "<password>".repeat(1000));
+        // 공백 없는 4,000자 초과 입력은 통째로 버려지므로, 꼭 4,000자로 맞춘 것도 함께 돌린다.
+        List<String> inputs = new ArrayList<>(hostile);
+        hostile.forEach(text -> inputs.add(text.substring(0, Math.min(text.length(), 4000))));
         assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
             for (int i = 0; i < 200; i++) {
-                String out = ErrorTextSanitizer.sanitize(hostile.get(i % hostile.size()));
+                String out = ErrorTextSanitizer.sanitize(inputs.get(i % inputs.size()));
                 assertThat(out.length()).isLessThanOrEqualTo(500);
             }
         });
@@ -255,7 +265,85 @@ class ErrorTextSanitizerTest {
                 new Shape("pass=SECRETVAL", "SECRETVAL"),
                 new Shape("DBPASS=SECRETVAL", "SECRETVAL"),
                 new Shape("https://h.example/a?key=SECRETVAL&x=1", "SECRETVAL"),
-                new Shape("https://h.example/a?x=1&key=SECRETVAL", "SECRETVAL"));
+                new Shape("https://h.example/a?x=1&key=SECRETVAL", "SECRETVAL"),
+                // 4라운드: 이름 + Bearer/Basic + 또 다른 이름
+                new Shape("token_type: Bearer\naccess_token: SECRETVAL", "SECRETVAL"),
+                new Shape("tokenType: Bearer\n  accessToken: \"SECRETVAL\"", "SECRETVAL"),
+                new Shape("token_type=Bearer\naccess_token = SECRETVAL", "SECRETVAL"),
+                new Shape("token_type: Bearer access_token: SECRETVAL", "SECRETVAL"),
+                new Shape("Invalid token: Bearer token: SECRETVAL", "SECRETVAL"),
+                new Shape("credential: Basic password: SECRETVAL", "SECRETVAL"),
+                new Shape("Authorization: Bearer\nSECRETVAL", "SECRETVAL"),
+                // 4라운드: 이름 없는 Bearer/Basic + 따옴표, 괄호, 특수문자
+                new Shape("Illegal header value: Bearer \"SECRETVAL\"", "SECRETVAL"),
+                new Shape("Invalid Bearer 'SECRETVAL'", "SECRETVAL"),
+                new Shape("Invalid Bearer \\\"SECRETVAL\\\"", "SECRETVAL"),
+                new Shape("Invalid Bearer <SECRETVAL>", "SECRETVAL"),
+                new Shape("Invalid Bearer [SECRETVAL]", "SECRETVAL"),
+                new Shape("Invalid Basic \"SECa x=1 SECb\"", "SECa", "SECb"),
+                new Shape("Basic admin:SECRETVAL", "SECRETVAL"),
+                new Shape("Basic admin:SECa:SECb", "SECa", "SECb"),
+                new Shape("Bearer 12|SECRETVAL", "SECRETVAL"),
+                new Shape("Bearer abc%3DSECRETVAL", "SECRETVAL"),
+                new Shape("Bearer ab/c+d=SECRETVAL", "SECRETVAL"),
+                new Shape("Invalid Bearer token 'SECRETVAL'", "SECRETVAL"),
+                new Shape("Invalid Bearer token 'SECa x=1 SECb'", "SECa", "SECb"),
+                new Shape("Bearer token SECRETVAL is invalid", "SECRETVAL"),
+                new Shape("Bearer token admin:SECRETVAL", "SECRETVAL"),
+                new Shape("Bearer: SECRETVAL", "SECRETVAL"),
+                new Shape("Bearer=SECRETVAL", "SECRETVAL"),
+                new Shape("password=abc Bearer admin:SECRETVAL", "SECRETVAL"),
+                // 4라운드: 따옴표 없는 값의 끝
+                new Shape("password=SECa SECb SECc", "SECa", "SECb", "SECc"),
+                new Shape("password=abc|token: SECRETVAL", "SECRETVAL"),
+                new Shape("password=abc|token: \"SECa x=1 SECb\"", "SECa", "SECb"),
+                new Shape("(password=abc)(token: SECRETVAL)", "SECRETVAL"),
+                new Shape("password=ab],SECRETVAL", "SECRETVAL"),
+                new Shape("password=ab/c:SECRETVAL", "SECRETVAL"),
+                new Shape("password=mytoken:SECRETVAL", "mytoken", "SECRETVAL"),
+                new Shape("password=<SuperSecret>", "SuperSecret"),
+                new Shape("password=\"SECa\"SECb", "SECa", "SECb"),
+                new Shape("password='SECa''SECb x=1 SECc'", "SECa", "SECb", "SECc"),
+                new Shape("password=b'SECa x=1 SECb'", "SECa", "SECb"),
+                new Shape("{\\\"password\\\":\\\"SECa\\\\\\\" SECb\\\"}", "SECa", "SECb"),
+                new Shape("\"credentials\":{\"user\":\"SECa\",\"value\":\"SECb\"}", "SECa", "SECb"),
+                new Shape("\"tokens\":[\"SECa\",\"SECb\"]", "SECa", "SECb"),
+                // 4라운드: URL, 이스케이프된 &, 이름 변형, 태그, 옵션, SQL 상세
+                new Shape("postgres://root:SEC'RET@db/app", "SEC", "RET"),
+                new Shape("postgres://root:SECa&key=abc@db/app", "SECa"),
+                new Shape("http://h&password=SECa@SECb", "SECa", "SECb"),
+                new Shape("https://h.example/a?x=1&amp;key=SECRETVAL", "SECRETVAL"),
+                new Shape("https://h.example/a?x=1\\u0026key=SECRETVAL", "SECRETVAL"),
+                new Shape("x\\npass=SECRETVAL", "SECRETVAL"),
+                new Shape("MYSQLPASS=SECRETVAL", "SECRETVAL"),
+                new Shape("SMTPPASS=SECRETVAL", "SECRETVAL"),
+                new Shape("<token type=\"a\">SECa <b>SECb</b></token>", "SECa", "SECb"),
+                new Shape("--password \"SECa x=1 SECb\"", "SECa", "SECb"),
+                // 4라운드: 이전 버전들과 무작위로 비교해 찾은 것
+                new Shape("password=(--token SECRETVAL)", "SECRETVAL"),
+                new Shape("pin:--apiKey SECRETVAL x", "SECRETVAL"),
+                new Shape("token: --SECRETVAL", "SECRETVAL"),
+                new Shape("--token SECRETVAL사유: 거부", "SECRETVAL"),
+                new Shape("C:\\token=SECRETVAL", "SECRETVAL"),
+                new Shape("응답abc<token>SECRETVAL</token>", "SECRETVAL"),
+                new Shape("Authorization=:bearer\nSECRETVAL", "SECRETVAL"),
+                new Shape("password=abcBearer\nSECRETVAL", "SECRETVAL"),
+                new Shape("응답basic admin:SECRETVAL", "SECRETVAL"),
+                new Shape("postgres://root:SEC>RET@db/app", "SEC", "RET"),
+                new Shape("msg=\"token\": SECRETVAL", "SECRETVAL"),
+                new Shape("password=\"SECa: SECb x=1 SECc\"", "SECa", "SECb", "SECc"),
+                new Shape("password='token: SECa x=1 SECb'", "SECa", "SECb"),
+                new Shape("password=SECa \"SECb: SECc x=1 SECd\"", "SECa", "SECb", "SECc", "SECd"),
+                new Shape("password=\"a\": SECRETVAL", "SECRETVAL"),
+                new Shape("X-Bearer: SECRETVAL", "SECRETVAL"),
+                new Shape("Authorization: x, password:\nSECRETVAL", "SECRETVAL"),
+                new Shape("Authorization: Digest \"token\":\"a\", response=\"SECRETVAL\"", "SECRETVAL"),
+                new Shape("token: abc, \"Bearer \"SECa x=1 SECb\"", "SECa", "SECb"),
+                new Shape("password=\"SECa\"SECb x=1 SECc\"", "SECa", "SECb", "SECc"),
+                new Shape("token: a, \"Bearer \"apiKey\" = SECRETVAL", "SECRETVAL"),
+                new Shape("password: \\\"\\\"\\\"SECRETVAL", "SECRETVAL"),
+                new Shape("authorizationCode=SECRETVAL", "SECRETVAL"),
+                new Shape("Key (api_key)=(SECRETVAL) already exists.", "SECRETVAL"));
     }
 
     @ParameterizedTest
@@ -295,12 +383,52 @@ class ErrorTextSanitizerTest {
         }
     }
 
+    @Test
+    @DisplayName("비밀처럼 보이는 낱말이 있어도 일반 오류는 그대로 읽힌다")
+    void ordinaryTextWithSecretLikeWordsUnchanged() {
+        for (String text : List.of(
+                "monkey=banana", "compass=north", "bypass: true", "passed=10 failed=2", "pass=10 fail=2",
+                "Invalid method signature: run(String)", "key=value in plain text",
+                "ERROR: null value in column \"token\" violates not-null constraint",
+                "ERROR: column \"api_key\" of relation \"member\" does not exist",
+                "duplicate key value violates unique constraint \"uk_key\"",
+                "\tat com.daram.auth.TokenService.verify(TokenService.java:42)")) {
+            assertThat(ErrorTextSanitizer.sanitize(text)).as(text).isEqualTo(text);
+        }
+    }
+
+    @Test
+    @DisplayName("비밀 뒤에 오는 일반 항목(상태, 단계, 호스트)은 남는다")
+    void fieldsAfterSecretStayReadable() {
+        assertThat(ErrorTextSanitizer.sanitize("preauthorization: pending step=3 rows=10")).endsWith("step=3 rows=10");
+        assertThat(ErrorTextSanitizer.sanitize("password=a b c status=500 사유: 시간 초과"))
+                .isEqualTo("password=******** status=500 사유: 시간 초과");
+        assertThat(ErrorTextSanitizer.sanitize("GET https://h.example/a?token=abc&page=2"))
+                .isEqualTo("GET https://h.example/a?token=********&page=2");
+        assertThat(ErrorTextSanitizer.sanitize("token: abc\nConnection refused: db:5432"))
+                .isEqualTo("token: ********\nConnection refused: db:5432");
+        assertThat(ErrorTextSanitizer.sanitize("{\"msg\":\"Invalid Bearer abc\",\"pin\":1234,\"status\":500}"))
+                .isEqualTo("{\"msg\":\"Invalid Bearer ********\",\"pin\":\"********\",\"status\":500}");
+        assertThat(ErrorTextSanitizer.sanitize("--password abc --host db1")).isEqualTo("--password ******** --host db1");
+        assertThat(ErrorTextSanitizer.sanitize("https://x-access-token:SECRETVAL@git.example/repo"))
+                .isEqualTo("https://********@git.example/repo");
+    }
+
     // ---- 무작위 조합 ----
+
+    /** "ZQ"로 시작하는 비밀. 절반은 자격 증명에 흔한 특수문자로 이어 붙인 두 조각이다. */
+    private static String randomSecret(Random random) {
+        String secret = "ZQ" + Long.toString(random.nextLong() & Long.MAX_VALUE, 36).toUpperCase();
+        if (random.nextBoolean()) {
+            return secret;
+        }
+        return secret + ":|%/+=".charAt(random.nextInt(6)) + "ZQ" + random.nextInt(1_000_000);
+    }
 
     /**
      * 고정 시드로 조각(이름, 구분자, 따옴표, Bearer/Basic, 쉼표, 중괄호, 채움말)을 이어 붙여도
      * 이름이 붙은 공백 없는 비밀이 결과에 남지 않는지 본다. 비밀은 모두 "ZQ"로 시작하고 채움말에는 "ZQ"가 없다.
-     * 제외하는 알려진 한계: 공백이 든 따옴표 없는 값, 이름 없는 비밀, 값에 쉼표+이름=이 들어간 따옴표 없는 값.
+     * 제외하는 알려진 한계: 이름 없는 비밀, 값 안의 공백이나 쉼표 뒤에 이름=이 들어간 따옴표 없는 값.
      */
     @Test
     @DisplayName("고정 시드 무작위 조합에서도 이름 붙은 비밀은 남지 않는다")
@@ -327,8 +455,22 @@ class ErrorTextSanitizerTest {
                     sb.append(fillers[random.nextInt(fillers.length)]);
                     sb.append(random.nextBoolean() ? " " : ",");
                 }
-                String secret = "ZQ" + Long.toString(random.nextLong() & Long.MAX_VALUE, 36).toUpperCase();
+                String secret = randomSecret(random);
                 String q = quotes[random.nextInt(quotes.length)];
+                if (!q.isEmpty() && random.nextInt(3) == 0) {
+                    // 따옴표 안에는 공백과 이름 모양이 있어도 된다
+                    secret = secret + (random.nextBoolean() ? ": " : " x=1 ") + randomSecret(random);
+                }
+                if (random.nextInt(5) == 0) {
+                    // 이름 없이 Bearer/Basic 뒤에 바로 오는 자격 증명
+                    sb.append(random.nextBoolean() ? "Invalid Bearer " : "Basic ").append(q).append(secret).append(q);
+                    continue;
+                }
+                if (random.nextInt(5) == 0) {
+                    // 이름 + Bearer/Basic + 또 다른 이름
+                    sb.append(labels[random.nextInt(labels.length)]).append(separators[random.nextInt(separators.length)])
+                            .append(random.nextBoolean() ? "Bearer" : "Basic").append(random.nextBoolean() ? " " : "\n");
+                }
                 boolean quotedName = random.nextInt(4) == 0;
                 String name = labels[random.nextInt(labels.length)];
                 if (quotedName) {

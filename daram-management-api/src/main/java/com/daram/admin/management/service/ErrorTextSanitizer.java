@@ -9,17 +9,31 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 실행 오류 메시지를 MCP 응답에 내보내기 전에 가리고 자른다. 순서: 제한 → 우리 규칙 → 긴 덩어리 줄이기 → maskAll → 자르기.
+ * 실행 오류 메시지를 MCP 응답에 내보내기 전에 가리고 자른다. 순서: 제한 → 한 번 훑으며 가리기 → 긴 덩어리 줄이기 → maskAll → 자르기.
  * <ul>
  *   <li>원문은 4,000자로 제한하고, 잘린 끝의 미완성 토큰은 버린다(반쪽짜리 비밀이 남지 않게).</li>
- *   <li>우리 규칙은 이름이 보이는 원문에 먼저 적용한다(긴 덩어리를 먼저 줄이면 이름이 사라져 값이 남는다).
- *       정규식은 모두 선형이다(소유적 수량자, 시작 위치 제한, 이름 판단은 매치 뒤 코드에서).</li>
+ *   <li>가리기는 왼쪽에서 오른쪽으로 한 번만 훑는다({@link Scan}). 규칙 여러 개를 차례로 돌리면 앞 규칙이 뒤 규칙에 필요한
+ *       이름을 지워 값이 남기 때문이다. 비밀의 이름(이름 + : 또는 =, --옵션, &lt;태그&gt;)이나 Bearer/Basic 을 만나면 값을 가린다.
+ *       <ul>
+ *         <li>따옴표로 시작하면 닫는 따옴표까지(없으면 글 끝까지), 괄호로 시작하면 짝이 맞는 괄호까지.</li>
+ *         <li>그 밖에는 공백이나 , ; &amp; 뒤에서 시작하는 다음 이름 또는 줄 끝까지. 애매하면 더 가린다:
+ *             같은 줄에서 비밀 뒤에 오는 평범한 낱말도 가려진다.</li>
+ *         <li>가리는 구간 안에서 비밀의 이름을 만나면 그 값도 반드시 살핀다.</li>
+ *       </ul></li>
  *   <li>공백 없이 200자를 넘는 덩어리는 maskAll(이메일 정규식이 긴 덩어리에서 제곱 시간) 전에
  *       앞 150자 안의 마지막 구분자까지만 남기고 생략 표시를 붙인다. 구분자 뒤는 통째로 버리므로
  *       구분자를 넘나드는 이메일·토큰 조각이 남지 않는다.</li>
  * </ul>
- * 알려진 한계: 따옴표 없는 값에 공백이 들어 있으면(예: {@code password=abc def}) 첫 단어만 가려진다.
- * 이름 없는 비밀(키 라벨 없는 임의 문자열)은 가릴 수 없다.
+ * 알려진 한계(가리지 못하는 것):
+ * <ul>
+ *   <li>이름도 Bearer/Basic 도 없는 비밀, 목록에 없는 이름(한글 이름, 세션 쿠키 등)이 붙은 비밀.</li>
+ *   <li>따옴표 없는 값 안에서 공백이나 , ; &amp; 뒤에 이름 모양이 나올 때 그 뒤쪽(예: {@code password=ab cd:ef} 의 ef).</li>
+ *   <li>따옴표 없는 값이 여러 줄일 때 둘째 줄부터(예: PEM 개인 키 본문).</li>
+ *   <li>따옴표나 태그로 닫힌 값 뒤에 이름 없이 이어지는 비밀(예: {@code password="a", SECRET}).</li>
+ *   <li>성공 건수(pass=10 fail=2)나 메서드 모양(signature: run(String))으로 적힌 값.</li>
+ *   <li>따옴표나 구분자 자체가 인코딩된 표기(%3D, &amp;quot;, {@literal \}u003d).</li>
+ *   <li>사용자 정보 안에 / ? # 큰따옴표, 백슬래시가 그대로 든 URL.</li>
+ * </ul>
  */
 public final class ErrorTextSanitizer {
 
@@ -31,49 +45,36 @@ public final class ErrorTextSanitizer {
     private static final String OMITTED = "[긴 문자열 생략]";
 
     /**
-     * ://user:password@host 의 사용자 정보. 스킴 앞 글자(숫자, ANSI 색 코드 등)와 무관하게 "://" 에서 시작하므로
-     * 시작 위치가 "://" 출현마다 한 번뿐이고, 사용자 정보는 / ? # 공백 따옴표 앞에서 끝나 선형이다.
+     * ://user:password@ 의 사용자 정보. / ? # 공백 큰따옴표 앞에서 끝나므로 선형이다.
+     * 작은따옴표는 비밀번호 글자일 수 있어 허용하되, 뒤에 구분자가 오면 URL 을 닫는 따옴표로 본다.
      */
-    private static final Pattern URL_USERINFO = Pattern.compile("(://)[^\\s/?#\"'<>\\\\]*@");
+    private static final Pattern URL_USERINFO = Pattern.compile(
+            "://(?:(?:[^\\s/?#\"'\\\\@]|'(?![\\s,;:)}\\]]|\\z))*+@)++");
 
-    /**
-     * Bearer/Basic 자격 증명(헤더 이름 없이 나온 경우). 자격 증명은 토큰 글자로만 이루어져 따옴표, 쉼표, 중괄호에서 멈춘다.
-     * 바로 뒤에 [=:] 가 오면 그 단어는 값이 아니라 이름이다("Bearer token: X"): 비밀 이름이면 건드리지 않고 이름 규칙에 맡긴다.
-     */
-    private static final Pattern SCHEME_CREDENTIAL = Pattern.compile(
-            "(?i)(?<!\\w)(bearer|basic)\\s++([A-Za-z0-9._~+/\\-]++)(=*)(\\s*+[=:])?");
+    /** 여는 태그. 이름 뒤 속성은 2번 그룹. */
+    private static final Pattern OPEN_TAG = Pattern.compile("<([\\w.:-]++)(\\s[^<>]*+)?>");
 
-    /** Authorization 계열 헤더(X-Authorization, Proxy-Authorization 포함)는 이름 뒤 줄 끝까지(스킴과 값이 여럿일 수 있다). */
-    private static final Pattern AUTH_HEADER = Pattern.compile(
-            "(?i)(authorization(?:\\\\?[\"'])?\\s*+[=:]\\s*+)[^\\r\\n]*+");
+    /** 따옴표 붙은 이름 뒤의 JSON 숫자·불리언·null. 구조를 닫는 } 나 다음 항목 앞에서만 인정한다. */
+    private static final Pattern JSON_LITERAL = Pattern.compile(
+            "(?:-?\\d[\\d.eE+-]*+|true|false|null)(?=\\s*+(?:}|,\\s*+\\\\*+[\"']|\\z))");
 
-    private static final Pattern XML_ELEMENT = Pattern.compile("<([\\w.-]++)>([^<]*+)</\\1>");
+    /** 가리는 구간을 끝내는 평범한 이름(한글 포함). 12:30 같은 시각은 이름이 아니므로 글자로 시작해야 한다. */
+    private static final Pattern ANY_LABEL = Pattern.compile(
+            "(?:(\\\\*+[\"'])[\\p{L}_][\\p{L}\\d_.-]*+\\1|[\\p{L}_][\\p{L}\\d_.-]*+(?:\\\\*+[\"'])?)\\s*+[=:]|--[A-Za-z]");
 
-    /** --password 값 (공백으로 구분된 명령행 옵션). */
-    private static final Pattern CLI_OPTION = Pattern.compile("(?<![\\w.-])(--[\\w-]++)(\\s++)(?!-)(\\S++)");
+    /** "pass=10 fail=2" 처럼 건수를 적은 pass. */
+    private static final Pattern PASS_COUNT = Pattern.compile(
+            "\\s*+\\d{1,9}[\\s,;/]++(?:fail|skip|error|warn|total)\\w*+\\s*+[=:]", Pattern.CASE_INSENSITIVE);
 
-    /** 이름 + 구분자. 이름이 비밀인지는 매치 뒤에 코드로 판단한다. 따옴표와 이스케이프된 따옴표(\")를 허용한다. */
-    private static final Pattern NAME_SEPARATOR = Pattern.compile(
-            "(?<![\\w.-])(?:\\\\?[\"'])?([\\w.-]++)(?:\\\\?[\"'])?\\s*+[=:]\\s*+");
+    /** "method signature: run(String)" 의 메서드 모양. */
+    private static final Pattern METHOD_SHAPE = Pattern.compile(
+            "\\s*+[A-Za-z_$][\\w.$]*+\\([\\w.$<>\\[\\], ]*+\\)");
 
-    /**
-     * 따옴표 없는 값: 공백 전까지. 단, 다음 이름이 시작되는 곳(쉼표/세미콜론/& 뒤에 이름과 구분자가 오는 곳)과
-     * JSON 을 닫는 }, ] 앞에서는 멈춘다 — 그래야 뒤따르는 비밀의 이름이 값에 먹히지 않는다.
-     * password=abc,def 처럼 쉼표 뒤에 이름 구분자가 없으면 값의 일부로 보고 전부 가린다.
-     */
-    private static final String UNQUOTED =
-            "(?:(?![,;&]\\s*+(?:\\\\?[\"'])?[\\w.-]++(?:\\\\?[\"'])?\\s*+[=:])"
-                    + "(?![}\\]](?:[\\s,}\\]\"']|\\z))\\S)++";
+    /** "(TokenService.java:42)" 의 줄 번호. */
+    private static final Pattern LINE_NUMBER = Pattern.compile("\\d++\\)");
 
-    /**
-     * 구분자 뒤의 값: 이스케이프된 JSON 문자열(\"), 큰따옴표, 작은따옴표(백슬래시 이스케이프 허용), 공백 전까지.
-     * 따옴표를 열고 닫지 않으면 글 끝까지가 값이다(\z).
-     */
-    private static final Pattern VALUE = Pattern.compile(
-            "\\\\\"(?:(?!\\\\\")[\\s\\S])*+(?:\\\\\"|\\z)"
-                    + "|\"(?:[^\"\\\\]|\\\\[\\s\\S])*+(?:\"|\\z)"
-                    + "|'(?:[^'\\\\]|\\\\[\\s\\S])*+(?:'|\\z)"
-                    + "|" + UNQUOTED);
+    /** 백슬래시 바로 뒤에서 시작한 이름에 섞여 들어온 이스케이프 글자({@literal \}n, {@literal \}u0026 ...). */
+    private static final Pattern ESCAPE_LETTERS = Pattern.compile("^(?:u[0-9a-fA-F]{4}|[nrt])");
 
     private static final Pattern NAME_PARTS = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|[_.\\-]+");
 
@@ -83,10 +84,15 @@ public final class ErrorTextSanitizer {
     private static final List<String> SECRET_SUBSTRINGS = List.of(
             "password", "passwd", "pwd", "passphrase", "secret", "token", "credential",
             "apikey", "accesskey", "privatekey", "servicekey", "signingkey", "encryptionkey",
-            "securitycode", "accountnumber", "accountno", "pincode", "authkey", "signature");
+            "securitycode", "accountnumber", "accountno", "pincode", "authkey", "signature", "authorization");
     /** 짧아서 다른 낱말에 섞이기 쉬운 이름은 단어 단위로만 본다(errno 속 rrn, monkey 속 key 를 건드리지 않는다). */
-    private static final Set<String> SECRET_PARTS = Set.of("cvv", "cvc", "ssn", "rrn", "jumin", "pin",
-            "pass", "dbpass", "userpass", "mypass", "pgpass");
+    private static final Set<String> SECRET_PARTS = Set.of("cvv", "cvc", "ssn", "rrn", "jumin", "pin");
+    /** pass 로 끝나는 낱말(DBPASS, SMTPPASS ...)은 비밀로 보되, 다음으로 끝나는 일반 낱말은 뺀다. */
+    private static final List<String> ORDINARY_PASS_WORDS = List.of(
+            "bypass", "compass", "encompass", "trespass", "surpass", "overpass", "underpass");
+    /** Bearer/Basic 과 실제 값 사이에 끼는 설명 낱말("Bearer token abc"). */
+    private static final Set<String> FILLER_WORDS = Set.of("token", "tokens", "credential", "credentials",
+            "value", "header", "auth", "authentication");
     private static final Pattern TRAILING_DIGITS = Pattern.compile("\\d+$");
 
     private ErrorTextSanitizer() {
@@ -96,13 +102,7 @@ public final class ErrorTextSanitizer {
         if (raw == null) {
             return null;
         }
-        String text = bound(raw);
-        text = URL_USERINFO.matcher(text).replaceAll("$1" + MASK + "@");
-        text = AUTH_HEADER.matcher(text).replaceAll(m -> Matcher.quoteReplacement(m.group(1) + MASK));
-        text = maskSchemeCredentials(text);
-        text = maskXmlElements(text);
-        text = maskCliOptions(text);
-        text = maskNamedValues(text);
+        String text = new Scan(bound(raw)).run();
         text = MaskingUtil.maskAll(shortenLongRuns(text));
         return cut(text);
     }
@@ -171,86 +171,6 @@ public final class ErrorTextSanitizer {
         return text.substring(0, end);
     }
 
-    private static String maskSchemeCredentials(String text) {
-        return SCHEME_CREDENTIAL.matcher(text).replaceAll(m -> {
-            // 뒤따르는 = 는 base64 패딩일 수도, "credential=값" 의 구분자일 수도 있다. 비밀 이름이면 구분자로 보고 이름 규칙에 맡긴다.
-            boolean labelFollows = !m.group(3).isEmpty() || m.group(4) != null;
-            if (labelFollows && isSecretName(m.group(2))) {
-                return Matcher.quoteReplacement(m.group());
-            }
-            return Matcher.quoteReplacement(m.group(1) + " " + MASK + (m.group(4) != null ? m.group(4) : ""));
-        });
-    }
-
-    private static String maskXmlElements(String text) {
-        return XML_ELEMENT.matcher(text).replaceAll(m -> Matcher.quoteReplacement(isSecretName(m.group(1))
-                ? "<" + m.group(1) + ">" + MASK + "</" + m.group(1) + ">" : m.group()));
-    }
-
-    private static String maskCliOptions(String text) {
-        return CLI_OPTION.matcher(text).replaceAll(m -> Matcher.quoteReplacement(isSecretName(m.group(1))
-                ? m.group(1) + m.group(2) + MASK : m.group()));
-    }
-
-    /** name=값 / name: 값 (JSON, 파이썬 딕셔너리 포함). 비밀 이름이 아니면 값 안쪽도 계속 살핀다. */
-    private static String maskNamedValues(String text) {
-        Matcher name = NAME_SEPARATOR.matcher(text);
-        Matcher value = VALUE.matcher(text);
-        StringBuilder out = new StringBuilder(text.length());
-        int copied = 0;
-        int pos = 0;
-        while (pos < text.length() && name.find(pos)) {
-            pos = name.end();
-            if (!isSecretName(name.group(1)) && !isUrlKeyParameter(text, name.start(1), name.group(1))) {
-                continue;
-            }
-            value.region(name.end(), text.length());
-            if (value.lookingAt()) {
-                int end = value.end();
-                int maskFrom = name.end();
-                String masked = maskedValue(value.group());
-                // "token=Bearer X", "sig= Basic 'X'": 스킴 낱말 뒤의 실제 값까지 가린다(스킴은 그대로 둔다).
-                if (value.group().equalsIgnoreCase("bearer") || value.group().equalsIgnoreCase("basic")) {
-                    int k = end;
-                    while (k < text.length() && Character.isWhitespace(text.charAt(k))) {
-                        k++;
-                    }
-                    if (k > end) {
-                        value.region(k, text.length());
-                        if (value.lookingAt()) {
-                            out.append(text, copied, k);
-                            masked = maskedValue(value.group());
-                            end = value.end();
-                            maskFrom = -1;
-                        }
-                    }
-                }
-                if (maskFrom >= 0) {
-                    out.append(text, copied, maskFrom);
-                }
-                out.append(masked);
-                copied = end;
-                pos = end;
-            }
-        }
-        return out.append(text, copied, text.length()).toString();
-    }
-
-    /** 이름 그대로 key 인 URL 쿼리 매개변수(?key= / &key=). 일반 문장 속 key= 는 비밀로 보지 않는다. */
-    private static boolean isUrlKeyParameter(String text, int nameStart, String name) {
-        return name.equalsIgnoreCase("key") && nameStart > 0 && "?&".indexOf(text.charAt(nameStart - 1)) >= 0;
-    }
-
-    /** 값을 MASK 로 바꾸되 값을 감싼 따옴표는 그대로 둔다(JSON 이 유효하게 남는다). 닫는 따옴표가 없으면 열기만 남긴다. */
-    private static String maskedValue(String value) {
-        String quote = value.startsWith("\\\"") ? "\\\"" : value.startsWith("\"") ? "\"" : value.startsWith("'") ? "'" : "";
-        if (quote.isEmpty()) {
-            return MASK;
-        }
-        boolean closed = value.length() >= 2 * quote.length() && value.endsWith(quote);
-        return quote + MASK + (closed ? quote : "");
-    }
-
     /**
      * 비밀 이름 판단. 긴 낱말(password, token, secret ...)은 이름 어디에 있어도 비밀이고,
      * 짧은 낱말(ssn, pin ...)은 이름을 snake/kebab/camelCase 로 쪼갠 단어와 같을 때만 비밀이다.
@@ -264,10 +184,534 @@ public final class ErrorTextSanitizer {
             }
         }
         for (String part : NAME_PARTS.split(name)) {
-            if (SECRET_PARTS.contains(TRAILING_DIGITS.matcher(part.toLowerCase(Locale.ROOT)).replaceAll(""))) {
+            String word = TRAILING_DIGITS.matcher(part.toLowerCase(Locale.ROOT)).replaceAll("");
+            if (SECRET_PARTS.contains(word)
+                    || word.endsWith("pass") && ORDINARY_PASS_WORDS.stream().noneMatch(word::endsWith)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Authorization 계열 헤더는 스킴과 값이 여럿일 수 있어 줄 끝까지가 값이다. preauthorization 같은 업무 낱말은 뺀다. */
+    private static boolean isAuthorizationHeader(String name) {
+        String squashed = SEPARATORS.matcher(name).replaceAll("").toLowerCase(Locale.ROOT);
+        return squashed.endsWith("authorization") && !squashed.endsWith("preauthorization")
+                && !squashed.endsWith("reauthorization");
+    }
+
+    private static boolean isScheme(String word) {
+        String last = word.substring(Math.max(word.lastIndexOf('-'), word.lastIndexOf('.')) + 1); // X-Bearer
+        return last.equalsIgnoreCase("bearer") || last.equalsIgnoreCase("basic");
+    }
+
+    private static boolean isNameChar(char c) {
+        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-';
+    }
+
+    /** 이름 + 구분자. valueStart 는 구분자 바로 뒤, quote 는 이름을 닫은 따옴표(없으면 빈 문자열). */
+    private record Label(String name, int valueStart, String quote, boolean secret) {
+    }
+
+    /** 왼쪽에서 오른쪽으로 한 번 훑으며 비밀 값을 가린 글을 만든다. 모든 이동은 앞으로만 가므로 선형이다. */
+    private static final class Scan {
+
+        private final String s;
+        private final StringBuilder out;
+        private int copied;
+        /** 값 전체를 감싼 따옴표를 닫는 자리를 찾지 못했다. 다시 찾지 않는다(제곱 시간 방지). */
+        private boolean noClosingWrapper;
+        /** valueEnd 의 부가 결과: 끝난 자리가 값을 온전히 닫는 따옴표·괄호·JSON 값의 끝인가. */
+        private boolean closed;
+
+        Scan(String s) {
+            this.s = s;
+            this.out = new StringBuilder(s.length());
+        }
+
+        String run() {
+            scan(0, s.length(), false);
+            return out.append(s, copied, s.length()).toString();
+        }
+
+        /** @param wrapped 이미 따옴표 안쪽을 훑는 중이면 true(한 겹만 들어간다) */
+        private void scan(int from, int limit, boolean wrapped) {
+            int i = from;
+            while (i < limit) {
+                char c = s.charAt(i);
+                if (isNameChar(c)) {
+                    i = word(i, limit, wrapped);
+                } else if (c == '<') {
+                    i = tag(i, limit);
+                } else if (c == ':') {
+                    i = userInfo(i, limit);
+                } else {
+                    i++;
+                }
+            }
+        }
+
+        private int word(int start, int limit, boolean wrapped) {
+            int end = nameEnd(start, limit);
+            Label label = labelAt(start, limit);
+            if (label != null && label.secret()) {
+                return mask(label.valueStart(), limit, label);
+            }
+            if (label != null) {
+                int open = skipSpace(label.valueStart(), limit);
+                String quote = wrapped || noClosingWrapper ? "" : quoteAt(open, limit);
+                Label quotedName = quote.isEmpty() ? null : labelAt(open, limit); // msg="token": x 의 "token" 은 값이 아니라 이름
+                if (!quote.isEmpty() && quotedName == null) {
+                    int afterClose = structuralClose(quote, open + quote.length(), limit);
+                    if (afterClose >= 0) {
+                        int close = afterClose - quote.length();
+                        scan(open + quote.length(), close, true);
+                        return close;
+                    }
+                    noClosingWrapper = true;
+                }
+                return end;
+            }
+            if (endsWithScheme(start, end) || isOption(start, end, limit)) {
+                return mask(end, limit, null);
+            }
+            return end;
+        }
+
+        /** 비밀 이름의 태그면 속성과 내용을 가린다. 닫는 태그가 없으면 따옴표 없는 값처럼 다룬다. */
+        private int tag(int start, int limit) {
+            Matcher m = secretTag(start, limit);
+            if (m == null) {
+                return start + 1;
+            }
+            int bodyStart = m.end();
+            if (m.group(2) != null) {
+                replace(m.start(2) + 1, m.end() - 1, MASK);
+                if (s.charAt(m.end() - 2) == '/') {
+                    return bodyStart;
+                }
+            }
+            int close = closeTag(m, limit);
+            if (close < 0) {
+                return mask(bodyStart, limit, null);
+            }
+            replace(bodyStart, close, MASK);
+            return close;
+        }
+
+        private Matcher secretTag(int start, int limit) {
+            Matcher m = OPEN_TAG.matcher(s).region(start, limit);
+            if (!m.lookingAt() || !isSecretName(m.group(1).substring(m.group(1).lastIndexOf(':') + 1))) {
+                return null;
+            }
+            // Map<Token> 같은 자바 제네릭은 태그가 아니다
+            return start > 0 && isNameChar(s.charAt(start - 1)) && closeTag(m, limit) < 0 ? null : m;
+        }
+
+        private int closeTag(Matcher openTag, int limit) {
+            int close = s.indexOf("</" + openTag.group(1), openTag.end());
+            return close < limit ? close : -1;
+        }
+
+        private int userInfo(int colon, int limit) {
+            Matcher m = URL_USERINFO.matcher(s).region(colon, limit);
+            if (!m.lookingAt()) {
+                return colon + 1;
+            }
+            // "://h&password=a@b" 처럼 사용자 정보 자리에 이름=값 이 있으면, @ 까지만 가려서는 값의 뒤쪽이 남는다.
+            for (int i = colon + 3; i < m.end(); i++) {
+                if (isNameChar(s.charAt(i))) {
+                    Label label = labelAt(i, limit);
+                    if (label != null && label.secret() && s.charAt(label.valueStart() - 1) != ':') {
+                        int end = valueEnd(label.valueStart(), limit, label);
+                        int maskEnd = Math.max(end, m.end() - 1);
+                        replace(colon + 3, maskEnd, MASK);
+                        return maskEnd;
+                    }
+                    i = nameEnd(i, limit);
+                }
+            }
+            replace(colon + 3, m.end() - 1, MASK);
+            return m.end();
+        }
+
+        /** from 뒤의 값을 가리고, 훑기를 이어갈 자리를 돌려준다. */
+        private int mask(int from, int limit, Label label) {
+            int start = skipSpace(from, limit);
+            int end = valueEnd(from, limit, label);
+            boolean wasClosed = closed;
+            if (end <= start) {
+                return start;
+            }
+            int maskEnd = end;
+            if (!wasClosed) {
+                maskEnd = trimSpace(start, maskEnd);
+                if (maskEnd > start && end < limit && isItemSeparator(s.charAt(maskEnd - 1))) {
+                    maskEnd = trimSpace(start, maskEnd - 1);
+                }
+            }
+            if (maskEnd > start) {
+                replace(start, maskEnd, quotedMask(start, maskEnd, limit, label, wasClosed));
+            }
+            return end;
+        }
+
+        /** 값을 감싼 따옴표는 남겨 JSON 이 유효하게 한다. 닫는 따옴표가 없으면 여는 것만 남긴다. */
+        private String quotedMask(int start, int end, int limit, Label label, boolean wasClosed) {
+            String quote = quoteAt(start, limit);
+            if (!quote.isEmpty() && wasClosed && end >= start + 2 * quote.length()
+                    && s.startsWith(quote, end - quote.length())) {
+                return quote + MASK + quote;
+            }
+            if (!quote.isEmpty() && end == limit) {
+                return quote + MASK;
+            }
+            // {"pin":1234} 처럼 따옴표 없는 JSON 값
+            return wasClosed && label != null && quote.isEmpty() ? label.quote() + MASK + label.quote() : MASK;
+        }
+
+        /**
+         * from(구분자 바로 뒤)에서 시작하는 값이 끝나는 자리. 값 안에서 또 다른 비밀의 이름이나 Bearer/Basic 을 만나면
+         * 거기서부터 값이 새로 시작한 것으로 보고 이어 간다.
+         */
+        private int valueEnd(int from, int limit, Label first) {
+            Label label = first;
+            boolean wholeLine = label != null && isAuthorizationHeader(label.name());
+            boolean afterScheme = label == null;
+            int p = from;
+            while (true) {
+                closed = false;
+                int spaceStart = p;
+                p = skipSpace(p, limit);
+                if (p >= limit) {
+                    return limit;
+                }
+                // 값의 첫머리에 온 이름: 다음 줄의 비밀 이름이면 남기고 끝내며, 아니면(admin:pw, token: pw) 값의 일부로 본다.
+                Label inner = labelAt(p, limit);
+                if (inner != null && inner.secret()) {
+                    if (containsNewline(spaceStart, p)) {
+                        return p;
+                    }
+                    label = inner;
+                    wholeLine |= isAuthorizationHeader(inner.name());
+                    p = inner.valueStart();
+                    continue;
+                }
+                if (inner != null) {
+                    p = inner.valueStart();
+                } else {
+                    int skipped = skipSchemeOrFiller(p, limit, afterScheme);
+                    if (skipped > p) {
+                        p = skipped;
+                        afterScheme = true;
+                        continue;
+                    }
+                    int prefix = p + 1 < limit && Character.isLetter(s.charAt(p)) ? 1 : 0; // b'..', u"..", N'..'
+                    String quote = quoteAt(p + prefix, limit);
+                    if (!quote.isEmpty()) {
+                        p = structuralClose(quote, p + prefix + quote.length(), limit);
+                        if (p < 0) {
+                            closed = true;
+                            return limit;
+                        }
+                        // Authorization 은 {"Authorization":"..."} 일 때만 따옴표에서 끝나고, 헤더면 줄 끝까지 간다.
+                        if (!wholeLine || label != null && label == first && !label.quote().isEmpty()) {
+                            closed = true;
+                            return p;
+                        }
+                    } else if ("([{".indexOf(s.charAt(p)) >= 0) {
+                        p = closingBracket(p, limit);
+                        if (p < 0) {
+                            return limit;
+                        }
+                        if (label != null && !label.quote().isEmpty() && isStructureAfter(p, limit, "")) {
+                            closed = true;
+                            return p;
+                        }
+                    } else if (label != null && !label.quote().isEmpty()) {
+                        Matcher literal = JSON_LITERAL.matcher(s).region(p, limit);
+                        if (literal.lookingAt()) {
+                            closed = true;
+                            return literal.end();
+                        }
+                    }
+                }
+                int q = p;
+                Label merged = null;
+                boolean restart = false;
+                while (q < limit) {
+                    char c = s.charAt(q);
+                    if (c == '\n' || c == '\r') {
+                        return q;
+                    }
+                    boolean separated = q > p && isSeparatedBefore(q);
+                    boolean nameChar = isNameChar(c);
+                    Label next = labelAt(q, limit);
+                    if (next != null && next.secret()) {
+                        if (separated && !wholeLine) {
+                            return q;
+                        }
+                        merged = next;
+                        break;
+                    }
+                    if (separated && !wholeLine && ANY_LABEL.matcher(s).region(q, limit).lookingAt()) {
+                        return q;
+                    }
+                    if (nameChar) {
+                        int end = nameEnd(q, limit);
+                        boolean option = isOption(q, end, limit);
+                        if (separated && !wholeLine && option) {
+                            return q;
+                        }
+                        q = end;
+                        if (option || endsWithScheme(Math.max(p, end - 7), end)) {
+                            restart = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    if (c == '<') {
+                        Matcher tag = secretTag(q, limit);
+                        if (tag != null && !wholeLine && closeTag(tag, limit) >= 0) {
+                            return q;
+                        }
+                    }
+                    String quote = quoteAt(q, limit);
+                    if (!quote.isEmpty() && (q == 0 || !Character.isLetterOrDigit(s.charAt(q - 1)))) {
+                        q = structuralClose(quote, q + quote.length(), limit);
+                        if (q < 0) {
+                            return limit;
+                        }
+                        continue;
+                    }
+                    q += Math.max(1, quote.length());
+                }
+                if (merged != null) {
+                    label = merged;
+                    wholeLine |= isAuthorizationHeader(merged.name());
+                    p = merged.valueStart();
+                } else if (restart) {
+                    label = null;
+                    afterScheme = true;
+                    p = q;
+                } else {
+                    return limit;
+                }
+            }
+        }
+
+        /** p 의 낱말이 Bearer/Basic 이거나(afterScheme 이면) 설명 낱말이면 그 뒤 자리, 아니면 p. */
+        private int skipSchemeOrFiller(int p, int limit, boolean afterScheme) {
+            int end = nameEnd(p, limit);
+            if (end == p) {
+                // "Bearer" 를 감싼 문장의 닫는 따옴표
+                String quote = quoteAt(p, limit);
+                boolean adjacent = !quote.isEmpty() && p > 0 && endsWithScheme(Math.max(0, p - 7), p);
+                return adjacent && isStructureAfter(p + quote.length(), limit, quote) ? p + quote.length() : p;
+            }
+            String word = s.substring(p, end);
+            if (isScheme(word)) {
+                return end;
+            }
+            boolean sameLineSpace = end < limit && (s.charAt(end) == ' ' || s.charAt(end) == '\t');
+            return afterScheme && sameLineSpace && FILLER_WORDS.contains(word.toLowerCase(Locale.ROOT)) ? end : p;
+        }
+
+        // ---- 글자 단위 도우미 ----
+
+        /** pos 에서 시작하는 이름표(여는 따옴표 포함 가능). 이름의 중간이면 null. */
+        private Label labelAt(int pos, int limit) {
+            if (pos > 0 && isNameChar(s.charAt(pos)) && isNameChar(s.charAt(pos - 1))) {
+                return null;
+            }
+            String opening = quoteAt(pos, limit);
+            int start = pos + opening.length();
+            int end = nameEnd(start, limit);
+            if (end == start) {
+                return null;
+            }
+            String quote = quoteAt(end, limit);
+            if (!opening.isEmpty() && !opening.equals(quote)) {
+                return null; // "abc: def" 는 따옴표 붙은 이름이 아니라 따옴표로 시작한 값이다
+            }
+            int p = end + quote.length();
+            boolean bracket = p < limit && (s.charAt(p) == ')' || s.charAt(p) == ']'); // (token)=(..), user[password]=..
+            p = skipSpace(bracket ? p + 1 : p, limit);
+            if (p >= limit || s.charAt(p) != '=' && (bracket || s.charAt(p) != ':')) {
+                return null;
+            }
+            boolean arrow = s.charAt(p) == '=' && p + 1 < limit && s.charAt(p + 1) == '>';
+            int valueStart = p + (arrow ? 2 : 1);
+            String name = s.substring(start, end);
+            boolean secret = isSecretName(name);
+            if (start > 0 && s.charAt(start - 1) == '\\') {
+                name = ESCAPE_LETTERS.matcher(name).replaceFirst("");
+            }
+            secret = (secret || isScheme(name) || isSecretName(name) || isUrlKeyParameter(start, name))
+                    && !isOrdinaryUse(name, valueStart, limit);
+            return new Label(name, valueStart, quote, secret);
+        }
+
+        /** 이름 그대로 key 인 URL 쿼리 매개변수(?key=, &key=, 이스케이프된 &). 일반 문장 속 key= 는 비밀로 보지 않는다. */
+        private boolean isUrlKeyParameter(int start, String name) {
+            return name.equalsIgnoreCase("key") && start > 0
+                    && ("?&".indexOf(s.charAt(start - 1)) >= 0 || s.startsWith("&amp;", start - 5)
+                    || s.startsWith("\\u0026", start - 1) || s.startsWith("\\u003f", start - 1));
+        }
+
+        /** 비밀 이름이지만 값의 모양으로 보아 비밀이 아닌 경우: 성공 건수, 메서드 모양, 스택 트레이스의 줄 번호. */
+        private boolean isOrdinaryUse(String name, int valueStart, int limit) {
+            Pattern ordinary = name.equalsIgnoreCase("pass") ? PASS_COUNT
+                    : name.equalsIgnoreCase("signature") ? METHOD_SHAPE
+                    : name.endsWith(".java") || name.endsWith(".kt") ? LINE_NUMBER : null;
+            return ordinary != null && ordinary.matcher(s).region(valueStart, limit).lookingAt();
+        }
+
+        /** 공백으로 값과 이어진 비밀 옵션(--password 값, -storepass 값). 바로 또 다른 --옵션이 오면 값이 없는 것이다. */
+        private boolean isOption(int start, int end, int limit) {
+            int value = skipSpace(end, limit);
+            return s.charAt(start) == '-' && value > end && value < limit && !s.startsWith("--", value)
+                    && isSecretName(s.substring(start, end));
+        }
+
+        /** 앞 글자에 붙어 있어도(xBearer) maskAll 과 같이 스킴으로 본다. */
+        private boolean endsWithScheme(int start, int end) {
+            return end - start >= 6 && s.regionMatches(true, end - 6, "bearer", 0, 6)
+                    || end - start >= 5 && s.regionMatches(true, end - 5, "basic", 0, 5);
+        }
+
+        private int nameEnd(int from, int limit) {
+            int i = from;
+            while (i < limit && isNameChar(s.charAt(i))) {
+                i++;
+            }
+            return i;
+        }
+
+        private int skipSpace(int from, int limit) {
+            int i = from;
+            while (i < limit && Character.isWhitespace(s.charAt(i))) {
+                i++;
+            }
+            return i;
+        }
+
+        private int trimSpace(int start, int from) {
+            int end = from;
+            while (end > start && Character.isWhitespace(s.charAt(end - 1))) {
+                end--;
+            }
+            return end;
+        }
+
+        private int lineEnd(int from, int limit) {
+            int i = from;
+            while (i < limit && s.charAt(i) != '\n' && s.charAt(i) != '\r') {
+                i++;
+            }
+            return i;
+        }
+
+        private boolean containsNewline(int from, int to) {
+            return lineEnd(from, to) < to;
+        }
+
+        private static boolean isItemSeparator(char c) {
+            return c == ',' || c == ';' || c == '&';
+        }
+
+        /** 바로 앞이 공백이나 , ; & 이면 새 항목이 시작하는 자리다. */
+        private boolean isSeparatedBefore(int pos) {
+            return pos > 0 && (Character.isWhitespace(s.charAt(pos - 1)) || isItemSeparator(s.charAt(pos - 1)));
+        }
+
+        /** pos 의 따옴표(앞에 붙은 백슬래시 포함: ", ', \", \\\" ...). 없거나 백슬래시 중간이면 빈 문자열. */
+        private String quoteAt(int pos, int limit) {
+            if (pos >= limit || pos > 0 && s.charAt(pos) == '\\' && s.charAt(pos - 1) == '\\') {
+                return "";
+            }
+            int i = pos;
+            while (i < limit && s.charAt(i) == '\\') {
+                i++;
+            }
+            return i < limit && (s.charAt(i) == '"' || s.charAt(i) == '\'') ? s.substring(pos, i + 1) : "";
+        }
+
+        /**
+         * 여는 따옴표에 맞는 닫는 따옴표의 바로 뒤. 없으면 -1.
+         * 백슬래시 n개로 이스케이프된 깊이에서는 백슬래시 수를 2(n+1)로 나눈 나머지가 n 인 따옴표만 닫는 따옴표다.
+         */
+        private int closingQuote(String quote, int from, int limit) {
+            int depth = quote.length() - 1;
+            char mark = quote.charAt(depth);
+            for (int i = s.indexOf(mark, from); i >= 0 && i < limit; i = s.indexOf(mark, i + 1)) {
+                int slashes = 0;
+                while (i - slashes > from && s.charAt(i - slashes - 1) == '\\') {
+                    slashes++;
+                }
+                if (slashes % (2 * (depth + 1)) == depth) {
+                    return i + 1;
+                }
+            }
+            return -1;
+        }
+
+        /** 닫는 따옴표 가운데 뒤에 글의 구조가 오는 첫 자리의 바로 뒤. 아니면 따옴표도 값의 글자로 본다. 없으면 -1. */
+        private int structuralClose(String quote, int from, int limit) {
+            int end = closingQuote(quote, from, limit);
+            while (end >= 0 && !isStructureAfter(end, limit, quote)) {
+                end = closingQuote(quote, end, limit);
+            }
+            return end;
+        }
+
+        /**
+         * 닫는 따옴표·괄호 뒤가 글의 구조(공백, 구분자, 닫는 괄호, 다른 종류의 따옴표)인가. 아니면 값이 이어진 것이다.
+         * 뒤에 : 나 = 가 오면 방금 닫힌 것은 값이 아니라 이름이므로 구조로 보지 않는다.
+         */
+        private boolean isStructureAfter(int pos, int limit, String quote) {
+            int next = skipSpace(pos, limit);
+            if (next >= limit) {
+                return true;
+            }
+            if (s.charAt(next) == ':' || s.charAt(next) == '=') {
+                return false;
+            }
+            char c = s.charAt(pos);
+            if (c == '\\' && quoteAt(pos, limit).equals(quote)) {
+                return false; // \"\"\" 처럼 같은 따옴표가 이어진다
+            }
+            return next > pos || ",;&)}]<>|\\".indexOf(c) >= 0
+                    || (c == '"' || c == '\'') && !quote.isEmpty() && quote.charAt(quote.length() - 1) != c;
+        }
+
+        /** 여는 괄호에 짝이 맞는 닫는 괄호의 바로 뒤(따옴표 안의 괄호는 세지 않는다). 없으면 -1. */
+        private int closingBracket(int open, int limit) {
+            int depth = 0;
+            int i = open;
+            while (i < limit) {
+                char c = s.charAt(i);
+                String quote = quoteAt(i, limit);
+                if (!quote.isEmpty() && !Character.isLetterOrDigit(s.charAt(i - 1))) {
+                    i = closingQuote(quote, i + quote.length(), limit);
+                    if (i < 0) {
+                        return -1;
+                    }
+                    continue;
+                }
+                if ("([{".indexOf(c) >= 0) {
+                    depth++;
+                } else if (")]}".indexOf(c) >= 0 && --depth == 0) {
+                    return i + 1;
+                }
+                i++;
+            }
+            return -1;
+        }
+
+        private void replace(int start, int end, String replacement) {
+            out.append(s, copied, start).append(replacement);
+            copied = end;
+        }
     }
 }
