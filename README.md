@@ -72,7 +72,7 @@
 
 ### 4.1 백엔드 전체 빌드 및 테스트
 ```bash
-./mvnw clean test   # 5개 모듈 총 737개 테스트 (common 6, management-api 541, sdk-starter 108, test-agent 1, mcp-server 81)
+./mvnw clean test   # 5개 모듈 총 800개 테스트 (common 6, management-api 582, sdk-starter 108, test-agent 1, mcp-server 103)
 ```
 
 ### 4.2 Management API 서버 실행 (포트: 8080)
