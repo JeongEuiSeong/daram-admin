@@ -96,6 +96,30 @@ class ManagementApiClientTest {
         assertThat(failure(client, cred).getUserMessage()).isEqualTo(expected);
     }
 
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {
+            "ACCOUNT_LOCKED|계정이 잠겨 있거나 사용할 수 없는 상태입니다. 최고 관리자에게 문의하세요.",
+            "ACCOUNT_DORMANT|90일 넘게 로그인하지 않아 계정이 휴면 상태입니다. 최고 관리자에게 문의하세요.",
+            "PASSWORD_CHANGE_REQUIRED|임시 비밀번호를 사용 중입니다. 관리 화면에 로그인해 비밀번호를 바꾼 뒤 다시 시도하세요."})
+    @DisplayName("키는 맞지만 계정 상태로 거부된 401은 상태별 문장이 된다")
+    void accountStateTranslated(String code, String expected) {
+        api.respond(401, "{\"status\":401,\"error\":\"" + code + "\",\"message\":\"내부 상세\"}");
+
+        assertThat(failure(client, cred).getUserMessage()).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"<html>로그인</html>", "", "[]", "\"ACCOUNT_LOCKED\"", "{\"status\":401}",
+            "{\"error\":null}", "{\"error\":{\"code\":\"ACCOUNT_LOCKED\"}}", "{\"error\":\"account_locked\"}",
+            "{\"error\":\"MCP_KEY_INVALID\",\"message\":\"내부 상세\"}",
+            "{\"error\":\"ACCOUNT_NOT_FOUND\",\"message\":\"내부 상세\"}"})
+    @DisplayName("그 밖의 401은 본문과 관계없이 키 확인 문장이 된다")
+    void otherUnauthorizedIsInvalidKey(String body) {
+        api.respond(401, body);
+
+        assertThat(failure(client, cred).getUserMessage()).isEqualTo(INVALID_KEY);
+    }
+
     @Test
     @DisplayName("400은 관리 서버의 message를 그대로 쓴다")
     void badRequestUsesServerMessage() {

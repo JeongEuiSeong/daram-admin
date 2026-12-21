@@ -27,6 +27,10 @@ import java.util.Map;
 public class ManagementApiClient {
 
     static final String INVALID_KEY = "MCP 키가 유효하지 않거나 만료·폐기되었습니다. 관리 화면의 내 정보에서 키를 확인하세요.";
+    static final String ACCOUNT_LOCKED = "계정이 잠겨 있거나 사용할 수 없는 상태입니다. 최고 관리자에게 문의하세요.";
+    static final String ACCOUNT_DORMANT = "90일 넘게 로그인하지 않아 계정이 휴면 상태입니다. 최고 관리자에게 문의하세요.";
+    static final String PASSWORD_CHANGE_REQUIRED =
+            "임시 비밀번호를 사용 중입니다. 관리 화면에 로그인해 비밀번호를 바꾼 뒤 다시 시도하세요.";
     static final String FORBIDDEN = "이 키로는 해당 프로젝트나 기능에 접근할 수 없습니다.";
     static final String RATE_LIMITED = "요청이 너무 많습니다. 1분 뒤 다시 시도하세요.";
     static final String UNREACHABLE = "관리 서버에 연결할 수 없습니다. 잠시 뒤 다시 시도하세요.";
@@ -103,13 +107,13 @@ public class ManagementApiClient {
     private static String read(String path, ClientHttpResponse response) throws IOException {
         int status = response.getStatusCode().value();
         switch (status) {
-            case 401 -> throw new ManagementApiException(INVALID_KEY);
+            case 401 -> throw new ManagementApiException(unauthorizedMessage(parse(body(response))));
             case 403 -> throw new ManagementApiException(FORBIDDEN);
             case 429 -> throw new ManagementApiException(RATE_LIMITED);
             default -> { }
         }
         if (status == 200 || status == 400) {
-            String body = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+            String body = body(response);
             JsonNode json = parse(body);
             if (json != null && json.isObject()) {
                 if (status == 200) {
@@ -123,6 +127,20 @@ public class ManagementApiClient {
         }
         log.warn("[관리 서버 응답 이상] path={}, status={}", path, status);
         throw new ManagementApiException(SERVER_ERROR);
+    }
+
+    /** 관리 서버의 error 코드 가운데 계정 상태 3개만 구분한다. 관리 서버의 message 는 내보내지 않는다. */
+    private static String unauthorizedMessage(JsonNode json) {
+        return switch (json == null ? "" : json.path("error").asText()) {
+            case "ACCOUNT_LOCKED" -> ACCOUNT_LOCKED;
+            case "ACCOUNT_DORMANT" -> ACCOUNT_DORMANT;
+            case "PASSWORD_CHANGE_REQUIRED" -> PASSWORD_CHANGE_REQUIRED;
+            default -> INVALID_KEY;
+        };
+    }
+
+    private static String body(ClientHttpResponse response) throws IOException {
+        return new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
     }
 
     private static JsonNode parse(String body) {

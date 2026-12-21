@@ -42,6 +42,10 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
   // QR 을 찍는 중과 MCP 키 원문을 보여 주는 중에는 바깥 클릭·Esc 로 닫히지 않게 한다 (화면 안의 버튼으로만 닫음).
   // 발급 응답을 기다리는 중에 닫으면 원문을 못 본 키가 남으므로 그때도 잠근다.
   const lockedOpen = view === 'otp-scan' || view === 'mcp-issued' || issuingKey;
+  const closeTitle = issuingKey ? '발급 중입니다'
+    : view === 'otp-scan' ? '등록을 마치거나 취소를 누르세요'
+    : view === 'mcp-issued' ? '키를 저장한 뒤 아래 닫기를 누르세요'
+    : '닫기';
   const requestClose = () => { if (!lockedOpen) onClose(); };
 
   useEffect(() => {
@@ -134,7 +138,7 @@ export const MyAccountModal: React.FC<MyAccountModalProps> = ({ onClose, onPassw
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
           <h2 id="my-account-title" className="font-bold text-slate-900">내 정보</h2>
           <button onClick={requestClose} disabled={lockedOpen} aria-label="닫기"
-            title={lockedOpen ? (view === 'otp-scan' ? '등록을 마치거나 취소를 누르세요' : '키를 저장한 뒤 아래 닫기를 누르세요') : '닫기'}
+            title={closeTitle}
             className="p-1 text-slate-400 hover:text-slate-700 rounded disabled:opacity-30 disabled:cursor-not-allowed">
             <X size={18} />
           </button>

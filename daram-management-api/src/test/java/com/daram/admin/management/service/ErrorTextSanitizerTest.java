@@ -108,7 +108,11 @@ class ErrorTextSanitizerTest {
                 "a".repeat(200) + " ", ("b".repeat(200) + " ").repeat(50), "=".repeat(10_000), "a=".repeat(5000),
                 "'".repeat(10_000), "\\\"".repeat(5000), "@".repeat(10_000), "password=\"" + "pin ".repeat(2500),
                 "\"" + "pin ".repeat(2500), "x=\"" + "pin ".repeat(2500), "--password ".repeat(900),
-                "Bearer ".repeat(1500), "<a>".repeat(3000), "<password>".repeat(1000));
+                "Bearer ".repeat(1500), "<a>".repeat(3000), "<password>".repeat(1000),
+                "eyJ".repeat(3400), "eyJa.".repeat(2000), "eyJa.b".repeat(1700), "eyJa ".repeat(2000), "eyJ-".repeat(2500),
+                "dmk_".repeat(2500), "dk_a1B2c3D4_".repeat(850), "api ".repeat(2500), "api" + " ".repeat(10_000),
+                "암호".repeat(5000), "암호 ".repeat(3400), "암호:".repeat(3400), "암호:\n".repeat(2500),
+                "암호" + "\\".repeat(10_000), "암호:" + "a ".repeat(5000), "* ".repeat(5000), "*".repeat(10_000));
         // 공백 없는 4,000자 초과 입력은 통째로 버려지므로, 꼭 4,000자로 맞춘 것도 함께 돌린다.
         List<String> inputs = new ArrayList<>(hostile);
         hostile.forEach(text -> inputs.add(text.substring(0, Math.min(text.length(), 4000))));
@@ -197,6 +201,11 @@ class ErrorTextSanitizerTest {
     }
 
     private static final String ESC = "\u001b";
+
+    private static final String JWT = "eyJhbGciOiJIUzI1NiJ9.eyJPAYLOAD-_x.SIGNPART-_9";
+    private static final String KEY_SECRET = "Ab3".repeat(10) + "Zz";
+    private static final String MCP_KEY = "dmk_a1B2c3D4_" + KEY_SECRET;
+    private static final String SDK_KEY = "dk_a1B2c3D4_" + KEY_SECRET;
 
     static Stream<Shape> corpus() {
         return Stream.of(
@@ -343,7 +352,47 @@ class ErrorTextSanitizerTest {
                 new Shape("token: a, \"Bearer \"apiKey\" = SECRETVAL", "SECRETVAL"),
                 new Shape("password: \\\"\\\"\\\"SECRETVAL", "SECRETVAL"),
                 new Shape("authorizationCode=SECRETVAL", "SECRETVAL"),
-                new Shape("Key (api_key)=(SECRETVAL) already exists.", "SECRETVAL"));
+                new Shape("Key (api_key)=(SECRETVAL) already exists.", "SECRETVAL"),
+                // 최종 리뷰: 띄어 쓴 이름과 한글 이름
+                new Shape("API key: SECRETVAL", "SECRETVAL"),
+                new Shape("secret key: SECRETVAL", "SECRETVAL"),
+                new Shape("access key: SECRETVAL", "SECRETVAL"),
+                new Shape("private key: SECRETVAL", "SECRETVAL"),
+                new Shape("service key: SECRETVAL", "SECRETVAL"),
+                new Shape("비밀번호: SECRETVAL", "SECRETVAL"),
+                new Shape("패스워드: SECRETVAL", "SECRETVAL"),
+                new Shape("암호: SECRETVAL", "SECRETVAL"),
+                new Shape("토큰: SECRETVAL", "SECRETVAL"),
+                new Shape("인증키: SECRETVAL", "SECRETVAL"),
+                new Shape("인증 키: SECRETVAL", "SECRETVAL"),
+                new Shape("비밀키: SECRETVAL", "SECRETVAL"),
+                new Shape("비밀 키: SECRETVAL", "SECRETVAL"),
+                new Shape("api 키: SECRETVAL", "SECRETVAL"),
+                new Shape("서비스키: SECRETVAL", "SECRETVAL"),
+                new Shape("서비스 키: SECRETVAL", "SECRETVAL"),
+                new Shape("시크릿: SECRETVAL", "SECRETVAL"),
+                new Shape("Invalid API  KEY = SECRETVAL", "SECRETVAL"),
+                new Shape("myApi key=SECRETVAL", "SECRETVAL"),
+                new Shape("API 키: SECRETVAL", "SECRETVAL"),
+                new Shape("새비밀번호 : SECRETVAL", "SECRETVAL"),
+                new Shape("비밀번호: SECa SECb, SECc x=1 SECd", "SECa", "SECb", "SECc", "SECd"),
+                new Shape("{\"비밀번호\":\"SECa SECb\"}", "SECa", "SECb"),
+                new Shape("{\\\"토큰\\\":\\\"SECRETVAL\\\"}", "SECRETVAL"),
+                new Shape("Key (API key)=(SECRETVAL)", "SECRETVAL"),
+                new Shape("토큰 => SECRETVAL", "SECRETVAL"),
+                // 앞 비밀을 가리는 구간이 이름의 첫 낱말을 삼킨 경우
+                new Shape("password=abc API key: SECRETVAL", "SECRETVAL"),
+                new Shape("Bearer abc 인증 키: SECRETVAL", "SECRETVAL"),
+                // 최종 리뷰: 이름 없이 모양으로 알아보는 비밀
+                new Shape("JWT 거부 " + JWT, "eyJ", "PAYLOAD", "SIGNPART"),
+                new Shape("InvalidTokenException: Invalid token " + JWT, "eyJ", "PAYLOAD", "SIGNPART"),
+                new Shape("세션_" + JWT + ".", "eyJ", "PAYLOAD", "SIGNPART"),
+                new Shape("session_" + JWT, "eyJ", "PAYLOAD", "SIGNPART"),
+                new Shape("https://h.example/cb?code%3D" + JWT + "&x=1", "eyJ", "PAYLOAD", "SIGNPART"),
+                new Shape("키 " + MCP_KEY + " 거부", KEY_SECRET),
+                new Shape("mcp:" + MCP_KEY, KEY_SECRET),
+                new Shape("[" + SDK_KEY + "]", KEY_SECRET),
+                new Shape("x_" + SDK_KEY + "9", KEY_SECRET));
     }
 
     @ParameterizedTest
@@ -392,6 +441,11 @@ class ErrorTextSanitizerTest {
                 "ERROR: null value in column \"token\" violates not-null constraint",
                 "ERROR: column \"api_key\" of relation \"member\" does not exist",
                 "duplicate key value violates unique constraint \"uk_key\"",
+                "duplicate key: 5", "primary key: 5", "foreign key: x", "암호화: 실패",
+                "비밀번호가 틀렸습니다", "토큰 만료 시각이 지났습니다", "비밀번호\n사유: 시간 초과",
+                "API key is missing", "private keyboard: x", "키: 5", "인증 실패: 만료",
+                "키 dmk_a1B2c3D4 만료", "키 dmk_a1B2c3D4… 만료", "SDK 키 dk_a1B2c3D4_ 폐기",
+                "constraint uk_sdk_customer_client_id", "eyJ 로 시작하지 않는 토큰입니다",
                 "\tat com.daram.auth.TokenService.verify(TokenService.java:42)")) {
             assertThat(ErrorTextSanitizer.sanitize(text)).as(text).isEqualTo(text);
         }
@@ -454,6 +508,40 @@ class ErrorTextSanitizerTest {
                 assertMasked(prefix + text, "SECRETVAL");
             }
         }
+    }
+
+    @Test
+    @DisplayName("띄어 쓴 이름과 한글 이름은 그 줄 끝까지만 가린다")
+    void spelledLabelsMaskToEndOfLine() {
+        assertThat(ErrorTextSanitizer.sanitize("인증 실패 비밀번호: a b, c=1\n사유: 시간 초과"))
+                .isEqualTo("인증 실패 비밀번호: ********\n사유: 시간 초과");
+        assertThat(ErrorTextSanitizer.sanitize("Invalid API key: abc def\r\nstatus=500"))
+                .isEqualTo("Invalid API key: ********\r\nstatus=500");
+        assertThat(ErrorTextSanitizer.sanitize("비밀번호:\n사유: 시간 초과")).isEqualTo("비밀번호:\n사유: 시간 초과");
+    }
+
+    @Test
+    @DisplayName("JWT와 플랫폼 키는 그 값만 가리고 앞뒤 글은 남긴다")
+    void bareSecretsAreMaskedInPlace() {
+        assertThat(ErrorTextSanitizer.sanitize("호출 " + JWT + " 거부")).isEqualTo("호출 ******** 거부");
+        assertThat(ErrorTextSanitizer.sanitize("호출 " + MCP_KEY + ", " + SDK_KEY + " 거부"))
+                .isEqualTo("호출 ********, ******** 거부");
+    }
+
+    @Test
+    @DisplayName("긴 덩어리 안의 JWT를 가려도, 생략되던 뒷부분이 드러나지 않는다")
+    void maskingInLongRunDoesNotRevealTail() {
+        String longJwt = "eyJhbGciOiJIUzI1NiJ9." + "p".repeat(200) + ".sig";
+        String out = ErrorTextSanitizer.sanitize("GET https://h.example/a?x=1&t=" + longJwt + "&note=TAILVALUE 실패");
+        assertThat(out).contains("h.example/a", "[긴 문자열 생략]", "실패").doesNotContain("TAILVALUE", "eyJ", "ppp");
+    }
+
+    @Test
+    @DisplayName("JSON 안의 한글 이름을 가려도, 필드 이름으로 가리던 다른 값이 드러나지 않는다")
+    void maskingInJsonKeepsFieldNameMasking() {
+        assertMasked("{\"userssn\":\"SECa\",\"비밀번호\":\"SECb\"}", "SECa", "SECb");
+        // JSON 을 다시 쓰면서 긴 값이 짧아져도, 함께 생략되던 이웃 값이 나타나지 않는다
+        assertMasked("{\"shipping\":\"eyJhbGci." + "p".repeat(200) + ".sig\",\"a\":\"TAILVALUE\"}", "TAILVALUE", "ppp");
     }
 
     // ---- 무작위 조합 ----

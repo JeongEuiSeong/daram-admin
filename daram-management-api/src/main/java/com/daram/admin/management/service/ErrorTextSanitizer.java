@@ -1,6 +1,9 @@
 package com.daram.admin.management.service;
 
 import com.daram.admin.common.util.MaskingUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Locale;
@@ -9,7 +12,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 실행 오류 메시지를 MCP 응답에 내보내기 전에 가리고 자른다. 순서: 제한 → 한 번 훑으며 가리기 → 긴 덩어리 줄이기 → maskAll → 자르기.
+ * 실행 오류 메시지를 MCP 응답에 내보내기 전에 가리고 자른다. 순서: 제한 → 한 번 훑으며 가리기 → 표기로 가리기 → 긴 덩어리 줄이기 → maskAll → 자르기.
  * <ul>
  *   <li>원문은 4,000자로 제한하고, 잘린 끝의 미완성 토큰은 버린다(반쪽짜리 비밀이 남지 않게).</li>
  *   <li>가리기는 왼쪽에서 오른쪽으로 한 번만 훑는다({@link Scan}). 규칙 여러 개를 차례로 돌리면 앞 규칙이 뒤 규칙에 필요한
@@ -20,15 +23,21 @@ import java.util.regex.Pattern;
  *             같은 줄에서 비밀 뒤에 오는 평범한 낱말도 가려진다.</li>
  *         <li>가리는 구간 안에서 비밀의 이름을 만나면 그 값도 반드시 살핀다.</li>
  *       </ul></li>
+ *   <li>훑은 결과에서 남은 두 가지를 표기로 찾아 더 가린다({@link #maskSpelledSecrets}).
+ *       띄어 쓴 이름({@code API key:})과 한글 이름({@code 비밀번호:})은 : 나 = 뒤부터 줄 끝까지,
+ *       JWT 와 플랫폼 키(dmk_, dk_)는 이름이 없어도 그 값만.</li>
  *   <li>공백 없이 200자를 넘는 덩어리는 maskAll(이메일 정규식이 긴 덩어리에서 제곱 시간) 전에
  *       앞 150자 안의 마지막 구분자까지만 남기고 생략 표시를 붙인다. 구분자 뒤는 통째로 버리므로
  *       구분자를 넘나드는 이메일·토큰 조각이 남지 않는다.</li>
  * </ul>
  * 알려진 한계(가리지 못하는 것):
  * <ul>
- *   <li>이름도 Bearer/Basic 도 없는 비밀, 목록에 없는 이름(한글 이름, 세션 쿠키 등)이 붙은 비밀.</li>
- *   <li>따옴표 없는 값 안에서 공백이나 , ; &amp; 뒤에 이름 모양이 나올 때 그 뒤쪽(예: {@code password=ab cd:ef} 의 ef).</li>
- *   <li>따옴표 없는 값이 여러 줄일 때 둘째 줄부터(예: PEM 개인 키 본문).</li>
+ *   <li>이름도 Bearer/Basic 도 없고 JWT·플랫폼 키 모양도 아닌 비밀(예: 두 토막뿐인 JWT, 뒤가 잘린 dmk_ 키).</li>
+ *   <li>목록에 없는 이름이 붙은 비밀(세션 쿠키, {@code auth key:}, {@code 개인 키:} 등)과,
+ *       이름 바로 뒤에 : 나 = 가 없는 비밀(예: {@code 비밀번호는 abcd}).</li>
+ *   <li>따옴표 없는 값 안에서 공백이나 , ; &amp; 뒤에 이름 모양이 나올 때 그 뒤쪽(예: {@code password=ab cd:ef} 의 ef).
+ *       한글 이름이 다른 비밀의 값 첫머리로 함께 가려질 때도 같다(예: {@code InvalidTokenException: 비밀번호: ab:cd}).</li>
+ *   <li>따옴표 없는 값이 여러 줄일 때 둘째 줄부터(예: PEM 개인 키 본문). 띄어 쓴 이름과 한글 이름은 따옴표가 있어도 그 줄까지만 가린다.</li>
  *   <li>따옴표나 태그로 닫힌 값 뒤에 이름 없이 이어지는 비밀(예: {@code password="a", SECRET}).</li>
  *   <li>성공 건수(pass=10 fail=2)나 메서드 모양(signature: run(String))으로 적힌 값.</li>
  *   <li>비밀 낱말이 든 예외 이름 뒤의 설명 문장에 이름 없이 든 비밀. 첫 낱말이 글자만으로 되어 있고 뒤에 글이 이어지면
@@ -104,6 +113,29 @@ public final class ErrorTextSanitizer {
             "value", "header", "auth", "authentication");
     private static final Pattern TRAILING_DIGITS = Pattern.compile("\\d+$");
 
+    /**
+     * 띄어 쓴 이름과 한글 이름 + : 또는 =. 1번 그룹은 줄 끝까지의 값.
+     * "password=abc API key: x" 는 훑으면서 API 까지 가려 "******** key: x" 가 되므로, 가린 자리 뒤의 key 와 키도 이름으로 본다.
+     */
+    private static final Pattern SPELLED_LABEL = Pattern.compile(
+            "(?:(?:api|secret|access|private|service|\\*{8})\\h++key"
+                    + "|(?:비밀|인증|서비스)\\h*+키|(?:api|\\*{8})\\h++키"
+                    + "|비밀번호|패스워드|암호|토큰|시크릿)"
+                    + "(?:\\\\*+[\"'])?+[)\\]]?+\\h*+[:=]([^\\r\\n]*+)", Pattern.CASE_INSENSITIVE);
+
+    /** JWT(점으로 이은 base64url 세 토막 이상). 앞에 글자가 붙어 있어도(session_eyJ..) eyJ 부터 1번 그룹이다. */
+    private static final Pattern JWT = Pattern.compile(
+            "(?<![\\w-])(?>[\\w-]*?(?=eyJ))(eyJ[\\w-]++(?:\\.[\\w-]*+){2,}+)");
+
+    /** MCP 키와 SDK 키의 원문. 화면에 보이는 앞부분(dmk_ + 8자)만으로는 맞지 않는다. */
+    private static final Pattern PLATFORM_KEY = Pattern.compile("((?:dmk|dk)_[A-Za-z0-9]{8}_[A-Za-z0-9]{32,}+)");
+
+    /** 가릴 글자를 잠시 대신하는 글자(사용자 정의 영역). 길이와 공백을 지켜 긴 덩어리 판단이 달라지지 않게 한다. */
+    private static final char HIDDEN = '\uE000';
+    private static final Pattern HIDDEN_VALUE = Pattern.compile(HIDDEN + "++(?:\\h++" + HIDDEN + "++)*+");
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private ErrorTextSanitizer() {
     }
 
@@ -112,8 +144,43 @@ public final class ErrorTextSanitizer {
             return null;
         }
         String text = new Scan(bound(raw)).run();
-        text = MaskingUtil.maskAll(shortenLongRuns(text));
-        return cut(text);
+        text = HIDDEN_VALUE.matcher(shortenLongRuns(maskSpelledSecrets(text))).replaceAll(MASK);
+        return cut(MaskingUtil.maskAll(text));
+    }
+
+    /**
+     * 띄어 쓴 이름·한글 이름의 값과 JWT·플랫폼 키를 {@link #HIDDEN}으로 덮는다. 글자를 지우기만 하고 새로 보이게 하지 않는다.
+     * 줄 끝까지 덮으면 JSON 이 깨져 maskAll 이 필드 이름으로 가리지 못하므로, maskAll 이 JSON 으로 다룰 글이면
+     * 그 단계를 먼저 거친다(긴 덩어리를 줄이면 JSON 이 깨지는 글은 해당하지 않는다).
+     */
+    private static String maskSpelledSecrets(String text) {
+        String hidden = hideSpelledSecrets(text);
+        return hidden.equals(text) || !isJson(shortenLongRuns(text)) ? hidden : hideSpelledSecrets(MaskingUtil.maskFields(text));
+    }
+
+    private static String hideSpelledSecrets(String text) {
+        char[] chars = text.toCharArray();
+        for (Pattern pattern : List.of(SPELLED_LABEL, JWT, PLATFORM_KEY)) {
+            Matcher m = pattern.matcher(text);
+            while (m.find()) {
+                for (int i = m.start(1); i < m.end(1); i++) {
+                    if (!Character.isWhitespace(chars[i])) {
+                        chars[i] = HIDDEN;
+                    }
+                }
+            }
+        }
+        return new String(chars);
+    }
+
+    /** maskAll 이 JSON 으로 다루는 글인가(뒤에 다른 글이 이어져도 첫 객체나 배열로 판단하는 것까지 같다). */
+    private static boolean isJson(String text) {
+        try {
+            JsonNode node = JSON.readTree(text);
+            return node != null && node.isContainerNode();
+        } catch (JsonProcessingException e) {
+            return false;
+        }
     }
 
     /** 공백 없는 200자 초과 덩어리를, 앞 150자 안의 마지막 구분자 앞까지 + 생략 표시로 바꾼다. 선형. */

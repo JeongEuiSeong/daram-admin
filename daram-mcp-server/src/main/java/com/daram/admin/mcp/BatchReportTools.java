@@ -66,7 +66,10 @@ class BatchReportTools {
                         (cred, args) -> client.projects(cred)),
                 tool("get_batch_summary", "배치 요약",
                         "한 프로젝트·환경의 배치 잡별 집계를 조회한다: 실행·성공·실패·실행 중 수, 마지막 상태와 시각, "
-                                + "마지막 오류, 소요 시간 중앙값과 최대값. 기간 기본값은 최근 24시간, 최대 7일.",
+                                + "마지막 오류, 소요 시간 중앙값과 최대값. 기간 기본값은 최근 24시간, 최대 7일. "
+                                + "running, runningSinceSec, lastHeartbeatAt은 from/to와 관계없이 지금 실행 중인 모든 실행을 본 값이고, "
+                                + "lastStatus, lastStartedAt, lastFinishedAt은 from/to와 관계없이 전체에서 가장 최근 실행의 값이다. "
+                                + "runs에는 중지되거나 건너뛴 실행도 들어간다.",
                         properties("projectKey", PROJECT_KEY, "envType", ENV_TYPE, "from", FROM, "to", TO),
                         List.of("projectKey", "envType"),
                         (cred, args) -> client.batchSummary(cred, args.get("projectKey"), args.get("envType"),

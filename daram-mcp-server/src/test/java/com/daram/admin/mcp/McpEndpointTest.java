@@ -103,6 +103,10 @@ class McpEndpointTest {
         assertThat(schema.at("/properties/limit/description").asText()).contains("50", "200");
         assertThat(fieldNames(byName.get("get_batch_summary").at("/inputSchema/properties")))
                 .containsExactlyInAnyOrder("projectKey", "envType", "from", "to");
+        assertThat(byName.get("get_batch_summary").get("description").asText()).contains(
+                "running, runningSinceSec, lastHeartbeatAt은 from/to와 관계없이 지금 실행 중인 모든 실행",
+                "lastStatus, lastStartedAt, lastFinishedAt은 from/to와 관계없이 전체에서 가장 최근 실행",
+                "runs에는 중지되거나 건너뛴 실행도 들어간다");
         assertThat(fieldNames(byName.get("list_projects").at("/inputSchema/properties"))).isEmpty();
     }
 
@@ -314,6 +318,32 @@ class McpEndpointTest {
 
         assertThat(response.statusCode()).isEqualTo(202);
         assertThat(output.getAll()).doesNotContain("noisy-client", "notifications/initialized");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "BODY_MARK",
+            "{\"jsonrpc\":\"2.0\",\"text\":\"BODY-MARK\"}",
+            "{\"BODY-MARK\":\"",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"x\":\"BODY-MARK\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":{\"BODY-MARK\":1},\"method\":\"tools/list\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"BODY-MARK\",\"params\":{}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":\"BODY-MARK\"}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"BODY-MARK\"}"})
+    @DisplayName("키를 확인하기 전에 받은 요청 본문은 로그에 남지 않는다")
+    void requestBodyIsNeverLogged(String body, CapturedOutput output) throws Exception {
+        mcp.post(body, AUTH);
+
+        assertThat(output.getAll()).doesNotContain("BODY-MARK", "BODY_MARK");
+    }
+
+    @Test
+    @DisplayName("읽을 수 없는 요청은 내용 없이 한 줄만 로그에 남긴다")
+    void unreadableRequestLeavesOneFixedLogLine(CapturedOutput output) throws Exception {
+        mcp.post("{not json", AUTH);
+
+        assertThat(output.getAll().lines().filter(line -> line.matches(".* (WARN|ERROR) .*")))
+                .singleElement().asString().contains(" WARN ", "[MCP 요청 형식 오류]");
     }
 
     private static String text(JsonNode result) {

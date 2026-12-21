@@ -1,8 +1,6 @@
 package com.daram.admin.management.security.delegation;
 
 import com.daram.admin.management.domain.ProjectEntity;
-import com.daram.admin.management.domain.ProjectMemberEntity;
-import com.daram.admin.management.domain.ProjectRole;
 import com.daram.admin.management.domain.ProjectStatus;
 import com.daram.admin.management.domain.UserEntity;
 import com.daram.admin.management.domain.UserStatus;

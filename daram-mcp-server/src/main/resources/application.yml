@@ -62,3 +62,5 @@ logging:
     com.daram.admin: INFO
     # 연결마다 notifications/initialized 를 WARN 으로, 클라이언트가 보낸 clientInfo 를 INFO 로 남긴다
     io.modelcontextprotocol.server: ERROR
+    # 읽지 못한 요청의 본문(최대 64KB)을 키 확인 전에 ERROR 로 남긴다. 거부 기록은 McpErrorSerializer 가 남긴다
+    io.modelcontextprotocol.server.transport.WebMvcStatelessServerTransport: "OFF"

@@ -444,7 +444,11 @@ export async function fetchMyMcpKeys(): Promise<McpKeyView[]> {
 
 /** MCP 키 발급. 원문(rawKey)은 이 응답에서만 볼 수 있다. */
 export async function issueMcpKey(body: McpKeyIssueRequest): Promise<IssuedMcpKey> {
-  return postJson<IssuedMcpKey>('/auth/me/mcp-keys', body, 'MCP 키를 발급하지 못했습니다.');
+  const issued = await postJson<IssuedMcpKey | null>('/auth/me/mcp-keys', body, 'MCP 키를 발급하지 못했습니다.');
+  if (typeof issued?.rawKey !== 'string' || !issued.rawKey) {
+    throw new Error('키가 만들어졌을 수 있지만 내용을 받지 못했습니다. 목록에서 확인해 폐기한 뒤 다시 발급하세요.');
+  }
+  return issued;
 }
 
 export async function revokeMyMcpKey(keyId: number): Promise<void> {
