@@ -835,14 +835,22 @@ public class AuthService {
             clearPendingOtp(session);
             throw new IllegalStateException("OTP 재발급 시간이 지났습니다. 처음부터 다시 진행하세요.");
         }
+        // 검증 전에 시도를 DB 에서 원자적으로 예약한다: 병렬 요청이 몇 개든, 어느 pod 로 가든 새 OTP 번호 검증은 최대 5회.
+        String sessionId = session.getId();
+        int attempt = attemptCounter.reserveAttempt(sessionId, AttemptPurpose.OTP_REISSUE, PENDING_OTP_MAX_FAILURES);
+        if (attempt == 0) {
+            clearPendingOtp(session);
+            throw new IllegalArgumentException("새 OTP 번호를 5번 틀렸습니다. 처음부터 다시 진행하세요.");
+        }
         if (!TotpUtil.verifyCode(pending, otpCode)) {
-            // 원자적 증가: 병렬·다른 pod 의 요청과 겹쳐도 같은 번호를 두 번 받지 않는다.
-            int next = attemptCounter.recordFailure(session.getId(), AttemptPurpose.OTP_REISSUE);
-            if (next >= PENDING_OTP_MAX_FAILURES) {
+            auditLogService.logIsolated("OTP_REISSUE_CONFIRM_FAILED", "User", username, username,
+                    "{\"attempt\":" + attempt + ",\"max\":" + PENDING_OTP_MAX_FAILURES + "}");
+            if (attempt >= PENDING_OTP_MAX_FAILURES) {
+                // 횟수 행은 남겨 둔다(한도 상태 유지): 대기값을 이미 읽은 병렬 요청도 예약에 실패한다. 다음 시작 때 지운다.
                 clearPendingOtp(session);
                 throw new IllegalArgumentException("새 OTP 번호를 5번 틀렸습니다. 처음부터 다시 진행하세요.");
             }
-            throw new IllegalArgumentException(String.format("새 OTP 번호가 올바르지 않습니다. (%d/5회)", next));
+            throw new IllegalArgumentException(String.format("새 OTP 번호가 올바르지 않습니다. (%d/5회)", attempt));
         }
 
         UserEntity user = userRepository.findByUsername(username)
@@ -852,6 +860,7 @@ public class AuthService {
         recordOtpUse(user, otpCode);
         userRepository.save(user);
         clearPendingOtp(session);
+        attemptCounter.clear(sessionId, AttemptPurpose.OTP_REISSUE);
 
         auditLogService.logWithContext("OTP_REISSUED", "User", username, username,
                 "OTP secret replaced after confirmation", extractClientIp(httpRequest), httpRequest.getHeader("User-Agent"),
@@ -862,7 +871,6 @@ public class AuthService {
         if (session != null) {
             session.removeAttribute(SESSION_PENDING_OTP_SECRET);
             session.removeAttribute(SESSION_PENDING_OTP_CREATED_AT);
-            attemptCounter.clear(session.getId(), AttemptPurpose.OTP_REISSUE);
         }
     }
 

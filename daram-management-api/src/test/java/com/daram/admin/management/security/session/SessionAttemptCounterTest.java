@@ -162,14 +162,43 @@ class SessionAttemptCounterTest {
     }
 
     @Test
-    void recordFailure는_1부터_증가값을_돌려준다() {
+    void reserveAttempt는_예약한_번호를_돌려주고_한도에서_0이다() {
         String id = newId();
         AttemptPurpose p = AttemptPurpose.OTP_REISSUE;
-        assertThat(counter.recordFailure(id, p)).isEqualTo(1);
-        assertThat(counter.recordFailure(id, p)).isEqualTo(2);
-        assertThat(counter.recordFailure(id, p)).isEqualTo(3);
+        for (int i = 1; i <= MAX; i++) {
+            assertThat(counter.reserveAttempt(id, p, MAX)).isEqualTo(i);
+        }
+        assertThat(counter.reserveAttempt(id, p, MAX)).isZero();
         counter.clear(id, p);
-        assertThat(counter.recordFailure(id, p)).isEqualTo(1);
+        assertThat(counter.reserveAttempt(id, p, MAX)).isEqualTo(1);
+    }
+
+    @Test
+    void 병렬_reserveAttempt_번호는_1부터_5까지_한_번씩이다() throws Exception {
+        String id = newId();
+        int n = 20;
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        CountDownLatch ready = new CountDownLatch(n);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                results.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    return counter.reserveAttempt(id, AttemptPurpose.OTP_REISSUE, MAX);
+                }));
+            }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            go.countDown();
+            List<Integer> numbers = new ArrayList<>();
+            for (Future<Integer> f : results) {
+                numbers.add(f.get(30, TimeUnit.SECONDS));
+            }
+            assertThat(numbers.stream().filter(x -> x > 0).sorted().toList()).containsExactly(1, 2, 3, 4, 5);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test

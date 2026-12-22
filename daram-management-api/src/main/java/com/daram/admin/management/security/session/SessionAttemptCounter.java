@@ -25,10 +25,16 @@ public class SessionAttemptCounter {
     /** 잠기지 않았고 {@code attempts < max} 일 때만 1 늘린다. 늘렸으면 true. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean reserve(String sessionId, AttemptPurpose purpose, int max) {
-        ensureRow(sessionId, purpose);
-        return jdbc.update("UPDATE session_attempt_counter SET attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP "
-                + "WHERE session_id = ? AND purpose = ? AND locked = FALSE AND attempts < ?",
-                sessionId, purpose.name(), max) == 1;
+        return reserveNumber(sessionId, purpose, max) > 0;
+    }
+
+    /**
+     * {@link #reserve} 와 같지만 예약한 시도 번호(1부터)를 돌려준다. 한도에 닿았거나 잠겨 있으면 0.
+     * 조건부 UPDATE 가 행 잠금을 잡은 같은 트랜잭션에서 읽으므로 번호는 병렬 요청끼리 겹치지 않는다.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int reserveAttempt(String sessionId, AttemptPurpose purpose, int max) {
+        return reserveNumber(sessionId, purpose, max);
     }
 
     /** 예약을 되돌린다(0 아래로는 내려가지 않음). */
@@ -53,21 +59,23 @@ public class SessionAttemptCounter {
                 sessionId, purpose.name(), max) == 1;
     }
 
-    /** 실패를 1 늘리고 늘어난 값을 돌려준다. UPDATE 가 행 잠금을 잡은 같은 트랜잭션에서 읽으므로 원자적이다. */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public int recordFailure(String sessionId, AttemptPurpose purpose) {
-        ensureRow(sessionId, purpose);
-        jdbc.update("UPDATE session_attempt_counter SET attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP "
-                + "WHERE session_id = ? AND purpose = ?", sessionId, purpose.name());
-        return jdbc.queryForObject("SELECT attempts FROM session_attempt_counter WHERE session_id = ? AND purpose = ?",
-                Integer.class, sessionId, purpose.name());
-    }
-
     /** 행을 지운다(횟수와 잠금 모두 처음부터). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void clear(String sessionId, AttemptPurpose purpose) {
         jdbc.update("DELETE FROM session_attempt_counter WHERE session_id = ? AND purpose = ?",
                 sessionId, purpose.name());
+    }
+
+    private int reserveNumber(String sessionId, AttemptPurpose purpose, int max) {
+        ensureRow(sessionId, purpose);
+        int updated = jdbc.update("UPDATE session_attempt_counter SET attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP "
+                + "WHERE session_id = ? AND purpose = ? AND locked = FALSE AND attempts < ?",
+                sessionId, purpose.name(), max);
+        if (updated != 1) {
+            return 0;
+        }
+        return jdbc.queryForObject("SELECT attempts FROM session_attempt_counter WHERE session_id = ? AND purpose = ?",
+                Integer.class, sessionId, purpose.name());
     }
 
     private void ensureRow(String sessionId, AttemptPurpose purpose) {

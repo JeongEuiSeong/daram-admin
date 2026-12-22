@@ -150,8 +150,50 @@ class MultiInstanceReauthLimitTest {
 
         HttpResponse<String> after = confirm(A, wrong, cookie);
         assertThat(after.statusCode()).as("대기값이 지워졌다").isEqualTo(410);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM session_attempt_counter WHERE session_id = ? AND purpose = 'OTP_REISSUE'",
-                Integer.class, HttpLoginClient.sessionIdOf(cookie))).isZero();
+        assertThat(jdbc.queryForObject("SELECT attempts FROM session_attempt_counter WHERE session_id = ? AND purpose = 'OTP_REISSUE'",
+                Integer.class, HttpLoginClient.sessionIdOf(cookie))).as("한도 상태는 다음 시작 전까지 남는다").isEqualTo(5);
+    }
+
+    @Test
+    void OTP_재발급_확인을_두_인스턴스에_병렬로_틀리게_보내도_검증은_5회다() throws Exception {
+        String cookie = client.loginAdmin(url(A)).cookie();
+        client.resetOtpUse(HttpLoginClient.SEED_ADMIN);
+        String current = String.format("%06d", TotpUtil.generateCurrentCode(adminSecret()));
+        HttpResponse<String> start = client.postJson(url(A), "/api/v1/auth/me/otp/start",
+                Map.of("currentPassword", HttpLoginClient.SEED_ADMIN_PASSWORD, "otpCode", current), cookie);
+        assertThat(start.statusCode()).as("otp start").isEqualTo(200);
+        String wrong = wrongCode(JSON.readTree(start.body()).get("otpSecret").asText());
+        long auditBefore = maxAuditId();
+
+        int n = 10;
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        CountDownLatch ready = new CountDownLatch(n);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Integer> statuses = new ArrayList<>();
+        try {
+            List<Future<Integer>> results = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                int target = i % 2 == 0 ? A : B;
+                results.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    return confirm(target, wrong, cookie).statusCode();
+                }));
+            }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            go.countDown();
+            for (Future<Integer> f : results) {
+                statuses.add(f.get(60, TimeUnit.SECONDS));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(statuses).allMatch(s -> s == 400 || s == 410);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE action = 'OTP_REISSUE_CONFIRM_FAILED' "
+                + "AND target_id = ? AND id > ?", Integer.class, HttpLoginClient.SEED_ADMIN, auditBefore))
+                .as("새 OTP 번호 검증 횟수(실패 감사 로그)").isEqualTo(5);
+        assertThat(confirm(B, wrong, cookie).statusCode()).as("대기값이 지워졌다").isEqualTo(410);
     }
 
     private HttpResponse<String> confirm(int i, String code, String cookie) {
