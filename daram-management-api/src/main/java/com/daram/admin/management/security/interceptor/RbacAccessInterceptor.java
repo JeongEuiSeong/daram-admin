@@ -78,8 +78,7 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             "/api/v1/telemetry/**",
             "/api/v1/agent/**",
             "/actuator/**",
-            "/error",
-            "/h2-console/**"
+            "/error"
     );
 
     @Override

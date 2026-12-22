@@ -1,5 +1,8 @@
 package com.daram.admin.agent.service;
 
+import com.daram.admin.agent.security.AgentSecurityProperties;
+import com.daram.admin.agent.security.TargetNotAllowedException;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -13,10 +16,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Service
+@RequiredArgsConstructor
 @Slf4j
 public class ConnectivityDiagnosticService {
 
+    private final AgentSecurityProperties securityProperties;
+
+    /** 허용 목록 검사는 여기 한 곳에 둔다. API 호출 테스트도 반드시 이 진단을 먼저 거친다. */
     public DiagnosticResult diagnose(String targetUrl, int timeoutMs) {
+        if (!securityProperties.allows(targetUrl)) {
+            throw new TargetNotAllowedException();
+        }
         DiagnosticResult result = new DiagnosticResult();
         result.setTargetUrl(targetUrl);
 

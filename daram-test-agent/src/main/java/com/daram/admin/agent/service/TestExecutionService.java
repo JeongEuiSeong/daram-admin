@@ -10,10 +10,12 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.util.Map;
 
 @Service
@@ -42,7 +44,11 @@ public class TestExecutionService {
         // 2. 실제 HTTP API 호출
         long startTime = System.currentTimeMillis();
         try {
-            RestClient restClient = RestClient.builder().build();
+            // 허용한 대상이 목록 밖으로 리다이렉트해도 따라가지 않는다
+            RestClient restClient = RestClient.builder()
+                    .requestFactory(new JdkClientHttpRequestFactory(
+                            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()))
+                    .build();
             RestClient.RequestBodySpec spec = restClient
                     .method(HttpMethod.valueOf(request.getHttpMethod().toUpperCase()))
                     .uri(URI.create(request.getTargetUrl()));

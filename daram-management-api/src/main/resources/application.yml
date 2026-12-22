@@ -38,6 +38,12 @@ daram:
   sdk-auth:
     mode: PERMISSIVE # PERMISSIVE(키 없으면 통과, 전환기) | ENFORCE(키 필수)
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
 logging:
   level:
     com.daram.admin: INFO

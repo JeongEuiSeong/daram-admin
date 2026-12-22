@@ -71,7 +71,7 @@
 
 ### 4.1 백엔드 전체 빌드 및 테스트
 ```bash
-./mvnw clean test   # 4개 모듈 총 338개 테스트 (common 6, management-api 223, sdk-starter 108, test-agent 1)
+./mvnw clean test   # 4개 모듈 총 413개 테스트 (common 6, management-api 271, sdk-starter 108, test-agent 28)
 ```
 
 ### 4.2 Management API 서버 실행 (포트: 8080)
@@ -82,8 +82,10 @@
 
 ### 4.3 Test Agent 실행 (포트: 8089)
 ```bash
-./mvnw -pl daram-test-agent spring-boot:run
+DARAM_AGENT_TOKEN="$(openssl rand -hex 32)" DARAM_AGENT_ALLOWED_TARGETS=localhost:8080 \
+  ./mvnw -pl daram-test-agent spring-boot:run
 ```
+> 토큰(32자 이상)이 없으면 기동하지 않습니다. 호출할 때 `X-Daram-Agent-Token` 헤더로 같은 값을 보내며, `DARAM_AGENT_ALLOWED_TARGETS`에 적은 대상(`host`, `host:port`, `*.suffix`, 쉼표 구분)에만 접속합니다. 목록이 비면 모두 거부합니다.
 
 ### 4.4 Admin Web UI 실행 (포트: 3000)
 ```bash
