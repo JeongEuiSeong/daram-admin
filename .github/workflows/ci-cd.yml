@@ -17,6 +17,7 @@ jobs:
     outputs:
       api: ${{ steps.filter.outputs.api }}
       ui: ${{ steps.filter.outputs.ui }}
+      mcp: ${{ steps.filter.outputs.mcp }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -31,6 +32,10 @@ jobs:
             ui:
               - '.github/workflows/ci-cd.yml'
               - 'daram-admin-ui/**'
+            mcp:
+              - '.github/workflows/ci-cd.yml'
+              - 'pom.xml'
+              - 'daram-mcp-server/**'
 
   build-api:
     needs: detect-changes
@@ -56,6 +61,35 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           mvn -pl daram-management-api -am package -DskipTests \
+            com.google.cloud.tools:jib-maven-plugin:3.5.2:build \
+            -Dimage.tag="sha-${SHORT_SHA}" \
+            -Djib.to.auth.username="${{ github.repository_owner }}" \
+            -Djib.to.auth.password="${{ secrets.GITOPS_TOKEN }}"
+
+  build-mcp:
+    needs: detect-changes
+    if: github.event_name == 'workflow_dispatch' || needs.detect-changes.outputs.mcp == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Set short SHA
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Run unit & integration tests
+        run: mvn -pl daram-mcp-server -am test
+
+      - name: Build and push ARM64 image via Jib
+        if: github.event_name != 'pull_request'
+        run: |
+          mvn -pl daram-mcp-server -am package -DskipTests \
             com.google.cloud.tools:jib-maven-plugin:3.5.2:build \
             -Dimage.tag="sha-${SHORT_SHA}" \
             -Djib.to.auth.username="${{ github.repository_owner }}" \
@@ -113,14 +147,16 @@ jobs:
           cache-to: type=gha,mode=max
 
   update-gitops:
-    needs: [build-api, build-ui]
+    needs: [build-api, build-ui, build-mcp]
     concurrency:
       group: gitops-lab
       cancel-in-progress: false
     if: >-
       ${{ !cancelled() && github.event_name != 'pull_request' &&
-      (needs.build-api.result == 'success' || needs.build-ui.result == 'success') &&
-      needs.build-api.result != 'failure' && needs.build-ui.result != 'failure' }}
+      (needs.build-api.result == 'success' || needs.build-ui.result == 'success' ||
+      needs.build-mcp.result == 'success') &&
+      needs.build-api.result != 'failure' && needs.build-ui.result != 'failure' &&
+      needs.build-mcp.result != 'failure' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout daram-gitops
@@ -140,6 +176,13 @@ jobs:
           fi
           if [ "${{ needs.build-ui.result }}" = "success" ]; then
             yq -i '(.images[] | select(.name == "ghcr.io/jeongeuiseong/daram-admin-ui") | .newTag) = strenv(TAG)' kustomization.yaml
+          fi
+          if [ "${{ needs.build-mcp.result }}" = "success" ]; then
+            if [ "$(yq '[.images[] | select(.name == "ghcr.io/jeongeuiseong/daram-mcp-server")] | length' kustomization.yaml)" = "0" ]; then
+              echo "::warning::overlays/lab 에 daram-mcp-server images 항목이 없어 태그를 갱신하지 못했습니다."
+            else
+              yq -i '(.images[] | select(.name == "ghcr.io/jeongeuiseong/daram-mcp-server") | .newTag) = strenv(TAG)' kustomization.yaml
+            fi
           fi
           cat kustomization.yaml
 

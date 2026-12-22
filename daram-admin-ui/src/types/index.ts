@@ -220,6 +220,36 @@ export interface UserSummary {
   otpEnabled?: boolean | null;
   createdAt: string;
   projectRoles: Record<string, ProjectRole>;
+  /** 쓸 수 있는(폐기·만료 제외) MCP 키 수. 최고 관리자 조회에만 있다 */
+  activeMcpKeyCount?: number | null;
+}
+
+/** MCP 키 목록 한 줄. status 는 저장된 값이라 만료는 expiresAt 으로 판단한다 */
+export interface McpKeyView {
+  id: number;
+  name: string;
+  prefix: string;
+  projectKeys: string[];
+  status: 'ACTIVE' | 'REVOKED';
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt?: string | null;
+  expiringSoon: boolean;
+}
+
+export interface McpKeyIssueRequest {
+  name: string;
+  projectKeys: string[];
+  expiryDays: number;
+}
+
+/** MCP 키 발급 응답. rawKey 는 이 응답에서 한 번만 받는다 */
+export interface IssuedMcpKey {
+  id: number;
+  name: string;
+  prefix: string;
+  rawKey: string;
+  expiresAt: string;
 }
 
 export interface ProjectSummary {

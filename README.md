@@ -50,6 +50,7 @@
 | **`daram-management-api`** | 관리 플랫폼 백엔드 (계층 상속 머징 엔진, 정적 검증, 승인 워크플로, Outbox 이벤트, 시크릿 암호화, RBAC, 감사) | Spring Boot 3.5, JPA, Flyway, H2 / PostgreSQL, Security |
 | **`daram-sdk-spring-boot-starter`** | 클라이언트 임베디드 SDK (디스크/메모리 캐시, RestClient 래퍼, Resilience4j, Feature Flag, Telemetry 수집) | Spring Boot AutoConfiguration, Resilience4j, RestClient |
 | **`daram-test-agent`** | 폐쇄망/프로젝트 경계 전용 독립 테스트 에이전트 (DNS/TCP/TLS 사전 진단 및 API 모의 호출) | Spring Boot 3.5, Network Sockets, SSLContext |
+| **`daram-mcp-server`** | 조회 전용 MCP 서버 (팀원의 MCP 키를 관리 API에 그대로 전달, 배치 상태 조회 도구 3개) | Spring Boot 3.5, Spring AI MCP Server (stateless Streamable HTTP) |
 | **`daram-admin-ui`** | 10대 핵심 운영 메뉴를 제공하는 현대적인 관리자 웹 콘솔 | React 18, Vite, TypeScript, Tailwind CSS, Lucide Icons |
 
 ---
@@ -71,7 +72,7 @@
 
 ### 4.1 백엔드 전체 빌드 및 테스트
 ```bash
-./mvnw clean test   # 4개 모듈 총 413개 테스트 (common 6, management-api 271, sdk-starter 108, test-agent 28)
+./mvnw clean test   # 5개 모듈 총 843개 테스트 (common 6, management-api 598, sdk-starter 108, test-agent 28, mcp-server 103)
 ```
 
 ### 4.2 Management API 서버 실행 (포트: 8080)

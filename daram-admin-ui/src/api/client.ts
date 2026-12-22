@@ -236,6 +236,9 @@ import {
   ProjectMember,
   MyProfile,
   OtpReissueStart,
+  McpKeyView,
+  McpKeyIssueRequest,
+  IssuedMcpKey,
 } from '../types';
 
 export async function loginStep1(username: string, password: string) {
@@ -422,6 +425,44 @@ export async function startOtpReissue(currentPassword: string, otpCode: string):
 
 export async function confirmOtpReissue(otpCode: string): Promise<void> {
   await postJson('/auth/me/otp/confirm', { otpCode }, '새 OTP 확인 실패');
+}
+
+async function fetchMcpKeys(path: string): Promise<McpKeyView[]> {
+  const res = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !Array.isArray(data)) {
+    const message = data?.message || 'MCP 키 목록을 불러오지 못했습니다.';
+    notifySessionEndedIfNeeded(res.status, message);
+    throw new Error(message);
+  }
+  return data;
+}
+
+export async function fetchMyMcpKeys(): Promise<McpKeyView[]> {
+  return fetchMcpKeys('/auth/me/mcp-keys');
+}
+
+/** MCP 키 발급. 원문(rawKey)은 이 응답에서만 볼 수 있다. */
+export async function issueMcpKey(body: McpKeyIssueRequest): Promise<IssuedMcpKey> {
+  const issued = await postJson<IssuedMcpKey | null>('/auth/me/mcp-keys', body, 'MCP 키를 발급하지 못했습니다.');
+  if (typeof issued?.rawKey !== 'string' || !issued.rawKey) {
+    throw new Error('키가 만들어졌을 수 있지만 내용을 받지 못했습니다. 목록에서 확인해 폐기한 뒤 다시 발급하세요.');
+  }
+  return issued;
+}
+
+export async function revokeMyMcpKey(keyId: number): Promise<void> {
+  await postJson(`/auth/me/mcp-keys/${keyId}/revoke`, {}, 'MCP 키를 폐기하지 못했습니다.');
+}
+
+/** 다른 사용자의 MCP 키 목록 (최고 관리자) */
+export async function fetchUserMcpKeys(userId: number): Promise<McpKeyView[]> {
+  return fetchMcpKeys(`/auth/users/${userId}/mcp-keys`);
+}
+
+/** 다른 사용자의 MCP 키 폐기 (최고 관리자) */
+export async function revokeUserMcpKey(userId: number, keyId: number): Promise<void> {
+  await postJson(`/auth/users/${userId}/mcp-keys/${keyId}/revoke`, {}, 'MCP 키를 폐기하지 못했습니다.');
 }
 
 export async function fetchPageAccessLogs(page = 0, size = 30): Promise<PageAccessLog[]> {

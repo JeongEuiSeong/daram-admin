@@ -5,6 +5,12 @@ import com.daram.admin.management.sdkauth.SdkAuthAuditThrottle;
 import com.daram.admin.management.sdkauth.SdkAuthProperties;
 import com.daram.admin.management.sdkauth.SdkClientAuthFilter;
 import com.daram.admin.management.sdkauth.SdkKeyService;
+import com.daram.admin.management.mcpkey.ClientIpResolver;
+import com.daram.admin.management.mcpkey.McpAuditRecorder;
+import com.daram.admin.management.mcpkey.McpKeyAuthFilter;
+import com.daram.admin.management.mcpkey.McpKeyProperties;
+import com.daram.admin.management.mcpkey.McpKeyService;
+import com.daram.admin.management.security.delegation.DelegatedAccessService;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,12 +28,13 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.time.Clock;
 import java.util.List;
 
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({SdkAuthProperties.class, CorsProperties.class})
+@EnableConfigurationProperties({SdkAuthProperties.class, CorsProperties.class, McpKeyProperties.class})
 public class SecurityConfig {
 
     @Bean
@@ -39,10 +46,19 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http, SdkKeyService sdkKeyService,
                                                    SdkAuthProperties sdkAuthProperties,
                                                    AuditLogService auditLogService,
-                                                   SdkAuthAuditThrottle sdkAuthAuditThrottle) throws Exception {
+                                                   SdkAuthAuditThrottle sdkAuthAuditThrottle,
+                                                   McpKeyService mcpKeyService,
+                                                   DelegatedAccessService delegatedAccessService,
+                                                   McpKeyProperties mcpKeyProperties,
+                                                   ClientIpResolver clientIpResolver,
+                                                   McpAuditRecorder mcpAuditRecorder,
+                                                   Clock clock) throws Exception {
         // 빈이 아닌 보안 체인 전용 필터(서블릿 필터 중복 등록 방지). 적용 경로는 필터 내부에서 /sync/**, /telemetry/** 로 제한.
         SdkClientAuthFilter sdkClientAuthFilter =
                 new SdkClientAuthFilter(sdkKeyService, sdkAuthProperties, auditLogService, sdkAuthAuditThrottle);
+        // 같은 방식의 MCP 키 필터. 적용 경로는 필터 내부에서 /mcp/** 로 제한.
+        McpKeyAuthFilter mcpKeyAuthFilter = new McpKeyAuthFilter(mcpKeyService, delegatedAccessService,
+                mcpKeyProperties, clientIpResolver, mcpAuditRecorder, clock);
         http
                 .cors(Customizer.withDefaults()) // corsConfigurationSource 빈(출처 화이트리스트) 사용
                 .csrf(AbstractHttpConfigurer::disable)
@@ -56,6 +72,7 @@ public class SecurityConfig {
                         .anyRequest().permitAll() // MVP 프로토타입 단계에서는 기본 허용 후 컨트롤러/헤더 기반 RBAC 처리
                 )
                 .addFilterBefore(sdkClientAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(mcpKeyAuthFilter, UsernamePasswordAuthenticationFilter.class)
                 .headers(headers -> headers.frameOptions(f -> f.sameOrigin()));
 
         return http.build();

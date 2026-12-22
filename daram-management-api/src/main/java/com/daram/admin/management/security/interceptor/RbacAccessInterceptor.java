@@ -60,7 +60,8 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             "/api/v1/batches/cron-preview", Set.of("GET"),
             "/api/v1/auth/users", Set.of("GET", "POST"),
             "/api/v1/auth/me", Set.of("GET"),
-            "/api/v1/auth/me/**", Set.of("POST")
+            "/api/v1/auth/me/**", Set.of("POST"),
+            "/api/v1/auth/me/mcp-keys", Set.of("GET")
     );
 
     /** 임시 비밀번호로 로그인한 세션이 쓸 수 있는 경로 → 메서드 (그 외는 403 PASSWORD_CHANGE_REQUIRED) */
@@ -77,6 +78,7 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             "/api/v1/sync/**",
             "/api/v1/telemetry/**",
             "/api/v1/agent/**",
+            "/api/v1/mcp/**", // 세션이 아니라 McpKeyAuthFilter 가 키로 인증한다
             "/actuator/**",
             "/error"
     );
