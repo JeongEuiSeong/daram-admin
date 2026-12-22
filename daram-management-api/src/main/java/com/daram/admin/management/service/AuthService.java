@@ -199,6 +199,9 @@ public class AuthService {
         session.removeAttribute(SESSION_PRE_AUTH_USERNAME);
         session.setMaxInactiveInterval(15 * 60); // 15분 세션 유휴 타임아웃
 
+        // 같은 사용자의 동시 로그인을 인스턴스와 관계없이 순서대로 처리한다(행 잠금은 커밋까지 유지).
+        // 세션 색인은 즉시 저장되므로, 잠금을 이어받은 다른 로그인은 이 세션을 보고 지운다 → 마지막 로그인 하나만 남는다.
+        userRepository.findByIdForUpdate(user.getId());
         // 중복 로그인 방지: 동일 계정의 기존 접속 세션 즉각 강제 파기!
         sessionControlManager.registerSession(username, session);
 
@@ -601,7 +604,7 @@ public class AuthService {
 
         // 키는 사용자 삭제 시 DB 가 함께 지우므로(ON DELETE CASCADE) 지우기 전에 센다.
         long mcpKeyCount = mcpKeyRepository.countByUserId(userId);
-        sessionControlManager.removeSession(targetUser.getUsername());
+        sessionControlManager.forceExpireUser(targetUser.getUsername()); // 모든 인스턴스의 그 사용자 세션을 즉시 끊는다
         userRepository.delete(targetUser);
         if (mcpKeyCount > 0) {
             auditLogService.log("MCP_KEYS_DELETED_WITH_USER", "User", String.valueOf(userId), operatorUsername,
@@ -706,6 +709,7 @@ public class AuthService {
 
         httpRequest.changeSessionId();
         HttpSession session = httpRequest.getSession();
+        userRepository.findByIdForUpdate(user.getId()); // 로그인 완료와 같은 직렬화(위 verifyOtpAndCompleteLogin 참고)
         sessionControlManager.registerSession(username, session);
         session.setAttribute(SESSION_USER_KEY, buildSessionUser(user));
 
