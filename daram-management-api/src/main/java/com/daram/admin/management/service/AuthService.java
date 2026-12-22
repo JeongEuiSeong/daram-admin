@@ -11,6 +11,8 @@ import com.daram.admin.management.security.policy.PasswordHistoryService;
 import com.daram.admin.management.security.policy.PasswordValidator;
 import com.daram.admin.management.security.policy.TemporaryPasswordGenerator;
 import com.daram.admin.management.security.project.ProjectAccessService;
+import com.daram.admin.management.security.session.AttemptPurpose;
+import com.daram.admin.management.security.session.SessionAttemptCounter;
 import com.daram.admin.management.security.session.SessionControlManager;
 import com.daram.admin.management.security.totp.TotpUtil;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,6 +50,7 @@ public class AuthService {
     private final PasswordHistoryService passwordHistoryService;
     private final TemporaryPasswordGenerator temporaryPasswordGenerator;
     private final McpKeyRepository mcpKeyRepository;
+    private final SessionAttemptCounter attemptCounter;
 
     /**
      * 1단계 로그인: ID & PW 검증
@@ -765,7 +768,6 @@ public class AuthService {
     /** OTP 재발급 중인 새 시크릿 (확인 전까지 기존 OTP 유지) */
     public static final String SESSION_PENDING_OTP_SECRET = "PENDING_OTP_SECRET";
     public static final String SESSION_PENDING_OTP_CREATED_AT = "PENDING_OTP_CREATED_AT";
-    private static final String SESSION_PENDING_OTP_FAILURES = "PENDING_OTP_FAILURES";
     static final Duration PENDING_OTP_VALIDITY = Duration.ofMinutes(10);
     private static final int PENDING_OTP_MAX_FAILURES = 5;
 
@@ -808,7 +810,8 @@ public class AuthService {
         HttpSession session = httpRequest.getSession();
         session.setAttribute(SESSION_PENDING_OTP_SECRET, newSecret);
         session.setAttribute(SESSION_PENDING_OTP_CREATED_AT, Instant.now(clock));
-        session.setAttribute(SESSION_PENDING_OTP_FAILURES, 0);
+        // 확인 실패 횟수는 세션 속성이 아니라 DB 에 둔다(pod 여러 대가 같은 세션을 공유해도 정확히 센다).
+        attemptCounter.clear(session.getId(), AttemptPurpose.OTP_REISSUE);
 
         auditLogService.logWithContext("OTP_REISSUE_STARTED", "User", username, username,
                 "OTP reissue started (pending confirmation)", clientIp, userAgent, null, "POST", "/api/v1/auth/me/otp/start", 200, null, null);
@@ -833,13 +836,12 @@ public class AuthService {
             throw new IllegalStateException("OTP 재발급 시간이 지났습니다. 처음부터 다시 진행하세요.");
         }
         if (!TotpUtil.verifyCode(pending, otpCode)) {
-            Integer failures = (Integer) session.getAttribute(SESSION_PENDING_OTP_FAILURES);
-            int next = (failures == null ? 0 : failures) + 1;
+            // 원자적 증가: 병렬·다른 pod 의 요청과 겹쳐도 같은 번호를 두 번 받지 않는다.
+            int next = attemptCounter.recordFailure(session.getId(), AttemptPurpose.OTP_REISSUE);
             if (next >= PENDING_OTP_MAX_FAILURES) {
                 clearPendingOtp(session);
                 throw new IllegalArgumentException("새 OTP 번호를 5번 틀렸습니다. 처음부터 다시 진행하세요.");
             }
-            session.setAttribute(SESSION_PENDING_OTP_FAILURES, next);
             throw new IllegalArgumentException(String.format("새 OTP 번호가 올바르지 않습니다. (%d/5회)", next));
         }
 
@@ -860,7 +862,7 @@ public class AuthService {
         if (session != null) {
             session.removeAttribute(SESSION_PENDING_OTP_SECRET);
             session.removeAttribute(SESSION_PENDING_OTP_CREATED_AT);
-            session.removeAttribute(SESSION_PENDING_OTP_FAILURES);
+            attemptCounter.clear(session.getId(), AttemptPurpose.OTP_REISSUE);
         }
     }
 
