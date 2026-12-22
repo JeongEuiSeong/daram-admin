@@ -35,6 +35,10 @@ spring:
 daram:
   seed:
     enabled: true
+  session:
+    # 시도 횟수 정리 스케줄 끔: 캐시된 컨텍스트의 10분 뒤 실행이 공유 DB 의 다른 테스트 행을 지우지 않게(cleanup() 직접 호출은 동작)
+    attempt-cleanup:
+      enabled: false
   secret:
     master-key: "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
   security:

@@ -229,4 +229,21 @@ class SessionAttemptCounterTest {
             counter.clear(live, P);
         }
     }
+
+    @Test
+    void 정리_스케줄이_꺼져_있으면_예약_실행은_아무것도_지우지_않는다() {
+        // 테스트 application.yml 은 daram.session.attempt-cleanup.enabled=false: 공유 인메모리 DB 에서
+        // 10분 뒤 스케줄이 다른 테스트의 시도 횟수 행을 지우지 않게 한다(cleanup() 직접 호출은 그대로 동작).
+        String orphan = newId();
+        try {
+            counter.reserve(orphan, P, MAX);
+
+            cleanup.scheduledCleanup();
+
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM session_attempt_counter WHERE session_id = ?",
+                    Integer.class, orphan)).isEqualTo(1);
+        } finally {
+            counter.clear(orphan, P);
+        }
+    }
 }
