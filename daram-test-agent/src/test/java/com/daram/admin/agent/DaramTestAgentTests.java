@@ -9,7 +9,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "daram.agent.token=test-token-0123456789-0123456789-abc",
+        "daram.agent.allowed-targets=*.invalid"})
 class DaramTestAgentTests {
 
     @Autowired

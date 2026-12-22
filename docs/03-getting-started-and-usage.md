@@ -49,7 +49,7 @@ npm run dev --prefix daram-admin-ui
 ```
 - 접속 URL: `http://localhost:3000` ([vite.config.ts](file:///Users/jes/workspace/daram-admin/daram-admin-ui/vite.config.ts)가 `/api` 요청을 `http://localhost:8080`으로 프록시)
 
-*(선택)* 폐쇄망 테스트 에이전트(`:8089`)가 필요하면 `java -jar daram-test-agent/target/daram-test-agent-1.0.0-SNAPSHOT.jar`로 기동합니다.
+*(선택)* 폐쇄망 테스트 에이전트(`:8089`)가 필요하면 환경 변수 `DARAM_AGENT_TOKEN`(32자 이상)과 `DARAM_AGENT_ALLOWED_TARGETS`(예: `localhost:8080`)를 지정하고 `java -jar daram-test-agent/target/daram-test-agent-1.0.0-SNAPSHOT.jar`로 기동합니다. 호출할 때는 `X-Daram-Agent-Token` 헤더에 토큰을 넣습니다.
 
 ---
 

@@ -67,12 +67,13 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/sync/**").permitAll() // SDK & Runtime Sync 경로는 토큰/인증 자유 접근 (필요 시 API키)
                         .requestMatchers("/api/v1/telemetry/**").permitAll() // Telemetry 수집
                         .requestMatchers("/api/v1/agent/**").permitAll() // Test Agent
-                        .requestMatchers("/actuator/**", "/h2-console/**").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll() // 쿠버네티스 프로브
+                        .requestMatchers("/actuator/**", "/h2-console/**").denyAll()
                         .anyRequest().permitAll() // MVP 프로토타입 단계에서는 기본 허용 후 컨트롤러/헤더 기반 RBAC 처리
                 )
                 .addFilterBefore(sdkClientAuthFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(mcpKeyAuthFilter, UsernamePasswordAuthenticationFilter.class)
-                .headers(headers -> headers.frameOptions(f -> f.disable())); // h2-console 허용
+                .headers(headers -> headers.frameOptions(f -> f.sameOrigin()));
 
         return http.build();
     }

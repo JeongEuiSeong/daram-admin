@@ -28,6 +28,7 @@
         <tomcat.version>10.1.63</tomcat.version>
         <jackson.version>2.21.10</jackson.version>
         <postgresql.version>42.7.15</postgresql.version>
+        <log4j.version>2.25.5</log4j.version>
         <resilience4j.version>2.2.0</resilience4j.version>
         <lombok.version>1.18.46</lombok.version>
         <jib.skip>true</jib.skip>
@@ -62,6 +63,13 @@
                 <groupId>org.postgresql</groupId>
                 <artifactId>postgresql</artifactId>
                 <version>${postgresql.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.logging.log4j</groupId>
+                <artifactId>log4j-bom</artifactId>
+                <version>${log4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
             <!-- Spring Boot Dependencies BOM -->
             <dependency>

@@ -80,8 +80,7 @@ public class RbacAccessInterceptor implements HandlerInterceptor {
             "/api/v1/agent/**",
             "/api/v1/mcp/**", // 세션이 아니라 McpKeyAuthFilter 가 키로 인증한다
             "/actuator/**",
-            "/error",
-            "/h2-console/**"
+            "/error"
     );
 
     @Override

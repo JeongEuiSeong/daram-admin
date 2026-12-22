@@ -9,7 +9,17 @@ daram:
   agent:
     agent-id: "test-agent-local-01"
     network-zone: "INTERNAL_DEV_ZONE"
+    # 필수. 32자 이상이 아니면 기동하지 않는다. 호출자는 X-Daram-Agent-Token 헤더로 보낸다.
+    token: ${DARAM_AGENT_TOKEN:}
+    # 진단과 호출을 허용할 대상(쉼표로 구분). 예: localhost:8080,*.svc.cluster.local  비어 있으면 모두 거부한다.
+    allowed-targets: ${DARAM_AGENT_ALLOWED_TARGETS:}
     management-url: "http://localhost:8080"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
 
 logging:
   level:
