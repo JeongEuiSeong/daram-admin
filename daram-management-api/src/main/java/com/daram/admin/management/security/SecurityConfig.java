@@ -63,6 +63,9 @@ public class SecurityConfig {
                 .cors(Customizer.withDefaults()) // corsConfigurationSource 빈(출처 화이트리스트) 사용
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
+                // API 서버라 로그인 후 원래 요청으로 돌려보내는 저장 요청이 필요 없다. 기본 HttpSessionRequestCache 는
+                // 거부된 익명 요청(예: /actuator/env)마다 새 세션(SPRING_SESSION 행 + 쿠키)을 만들어 누구나 DB 를 늘릴 수 있다.
+                .requestCache(rc -> rc.disable())
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/sync/**").permitAll() // SDK & Runtime Sync 경로는 토큰/인증 자유 접근 (필요 시 API키)
                         .requestMatchers("/api/v1/telemetry/**").permitAll() // Telemetry 수집

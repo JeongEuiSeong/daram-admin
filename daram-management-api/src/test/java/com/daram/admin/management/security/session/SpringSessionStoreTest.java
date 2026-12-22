@@ -98,10 +98,16 @@ class SpringSessionStoreTest {
     }
 
     @Test
-    void MCP_키_요청과_SDK_요청과_health는_세션을_만들지_않는다() {
+    void MCP_키_요청과_SDK_요청과_health와_거부된_익명_요청은_세션을_만들지_않는다() {
         int before = sessionRows();
 
         assertThat(client.get(baseUrl, "/actuator/health", null).statusCode()).isEqualTo(200);
+        // 거부된 익명 요청: 기본 HttpSessionRequestCache 가 요청을 새 세션에 저장하면 안 된다(누구나 DB 행을 늘릴 수 있음).
+        for (String denied : List.of("/actuator/env", "/h2-console/x")) {
+            HttpResponse<String> res = client.get(baseUrl, denied, null);
+            assertThat(res.statusCode()).as(denied).isEqualTo(403);
+            assertThat(HttpLoginClient.sessionSetCookieHeader(res)).as(denied + " Set-Cookie").isEmpty();
+        }
         int mcp = client.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/mcp/projects"))
                 .header("Authorization", "Bearer " + FAKE_MCP_KEY).GET(), null).statusCode();
         assertThat(mcp).isEqualTo(401);
