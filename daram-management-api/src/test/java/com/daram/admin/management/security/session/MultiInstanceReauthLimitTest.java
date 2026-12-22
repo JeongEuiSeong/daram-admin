@@ -101,8 +101,10 @@ class MultiInstanceReauthLimitTest {
         }
 
         assertThat(statuses).allMatch(s -> s == 409 || s == 423 || s == 401);
-        assertThat(statuses.stream().filter(s -> s == 409).count()).as("409 응답 수").isLessThanOrEqualTo(5);
-        assertThat(otpVerificationsSince(auditBefore)).as("OTP 검증 횟수(거부 감사 로그)").isLessThanOrEqualTo(5);
+        // 결정적 결과: 예약에 성공한 정확히 5개 요청만 OTP 를 검증한다. 그중 lockIfExhausted 를 처음 통과한 1개가 423,
+        // 나머지 4개는 409. 예약하지 못한 5개는 423(한도) 또는 401(세션 파기 뒤)이다.
+        assertThat(statuses.stream().filter(s -> s == 409).count()).as("409 응답 수").isEqualTo(4);
+        assertThat(otpVerificationsSince(auditBefore)).as("OTP 검증 횟수(거부 감사 로그)").isEqualTo(5);
         assertThat(auditCount("REAUTH_OTP_LOCKOUT", auditBefore)).isEqualTo(1);
         assertThat(client.get(url(B), "/api/v1/auth/session", cookie).statusCode()).isEqualTo(401);
         assertThat(client.get(url(A), "/api/v1/auth/session", cookie).statusCode()).isEqualTo(401);
