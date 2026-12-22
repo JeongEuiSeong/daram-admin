@@ -58,6 +58,7 @@ flowchart TB
 | **금융권 보안** | **비밀번호 이력·본인 변경·임시 비밀번호·OTP 재발급** | `password_history`(BCrypt 해시 이력, Flyway V11), `PasswordEncoder.matches` 이력 대조, `SecureRandom` 임시 비밀번호, 세션 대기 OTP 시크릿, `RbacAccessInterceptor` 변경 강제, 브라우저 `qrcode` | 최근 5개 비밀번호 재사용 금지, 본인 변경 시 현재 비밀번호 확인, 관리자가 남의 비밀번호를 알지 못하도록 1회 표시 임시 비밀번호 + 첫 로그인 변경 강제, OTP 는 새 번호 확인 후에만 교체해 잠김 사고 방지 |
 | **금융권 보안** | **90일 미접속 휴면 계정 자동 전환** | Instant/ChronoUnit, Scheduled Audit Batch | 방치된 관리자 계정을 탈취하여 악용하는 보안 위협 차단 |
 | **금융권 보안** | **안전한 세션 쿠키 & 중복 로그인 방어** | HttpOnly, SameSite=Strict, Secure, ConcurrentSessionMap | XSS를 통한 세션 탈취 방지, 15분 유휴 타임아웃, 다중 기기 중복 로그인 감지 및 이전 세션 강제 만료 |
+| **금융권 보안** | **관리 서버 다중 인스턴스 세션 공유** | Spring Session JDBC 3.5.7, PostgreSQL(Flyway V13), 사용자 행 잠금(`findByIdForUpdate`), 조건부 단일 `UPDATE`(`session_attempt_counter`), `REQUIRES_NEW` | pod 메모리에만 있던 세션·중복 로그인 목록 때문에 HPA 3대에서 요청마다 로그아웃되던 문제 해결. 어느 pod로 가도 로그인이 유지되고, 중복 로그인 차단·강제 퇴출이 다른 pod의 세션에도 미치며, 재인증 OTP·OTP 재발급 확인 실패 횟수를 pod가 달라도 정확히 5회로 제한 |
 | **보안 & 인가** | **메뉴 & 백엔드 API RBAC 이중 차단** | HandlerInterceptor, PatternMatcher, Spring Web | 권한 없는 화면의 UI 진입 차단뿐만 아니라, DevTools/cURL 등을 통한 직접적인 백엔드 REST API 호출까지 403 Forbidden 차단 |
 | **보안 & 인가** | **프로젝트 격리 RBAC: Fail-closed 인터셉터 & 매 요청 DB 판정** | `RbacAccessInterceptor`(경로 변수 → `@RequestParam projectKey` → `@ProjectScoped` 리졸버 순 프로젝트 판정), `@ProjectAgnostic` + 전역 허용 목록, 핸들러 전수 커버리지 테스트, 프로젝트 역할(OPERATOR/VIEWER) DB 조회 | 전역 그룹 메뉴 패턴만으로는 "A 프로젝트 운영자가 B 프로젝트를 조작"하는 횡적 권한 남용을 막을 수 없고, 신규 엔드포인트가 검사를 빠뜨리는 실수가 가장 흔한 IDOR 원인이다. 프로젝트를 식별할 수 없는 핸들러는 기본 거부(fail-closed)하고, 모든 핸들러가 판정 규칙을 갖는지 테스트로 강제하며, 역할은 세션 캐시 없이 매 요청 DB에서 읽어 회수를 즉시 반영 |
 | **보안 & 인가** | **2차 식별자 IDOR 차단 (시크릿 삭제·배치 중단·정적 검증)** | 경로 프로젝트/환경으로 범위를 좁힌 조회, 배치 실행 ID 소유 검증 | `projectKey`는 통과하지만 `refId`/`execId` 같은 2차 ID로 다른 프로젝트 자원을 지우거나 멈추는 우회를 차단. 정적 검증의 시크릿 참조도 해당 프로젝트/환경으로 한정 |
@@ -159,6 +160,21 @@ flowchart TB
   - 세션 쿠키(`DARAM_SESSION_ID`)에 `HttpOnly`, `SameSite=Strict`, `Path=/` 적용하여 브라우저 JS(XSS) 접근 원천 차단.
   - 15분 동안 활동이 없으면 자동 만료되는 유휴 타임아웃(Idle Timeout) 적용.
   - 중복 로그인 시 기존에 접속해 있던 구 세션을 즉시 무효화(`ConcurrentHashMap` 기반 인메모리 세션 스토어).
+
+#### 3-1) 관리 서버 다중 인스턴스 세션 공유 (Spring Session JDBC)
+- **존재 이유 (Problem & Why):** 로그인 세션과 중복 로그인 차단 목록이 각 pod의 메모리에만 있었다. HPA가 관리 API를 3대로 늘리자 Service(`sessionAffinity: None`)가 로그인하지 않은 pod로 요청을 보내 콘솔이 200과 401을 오가며 로그아웃됐고, 임시로 HPA를 1대로 고정해 두었다. 같은 문제는 중복 로그인 차단(다른 pod의 이전 세션을 못 찾음), 관리자 강제 퇴출, 세션별 실패 횟수 제한(pod마다 따로 셈)에서도 생긴다.
+- **설계 및 해결 방식 (Architecture & How):**
+  - **저장소:** 이미 쓰는 PostgreSQL에 Spring Session JDBC 3.5.7로 `HttpSession`을 저장한다(Flyway `V13__session_sharing.sql`, `initialize-schema: never`). 만료 15분·쿠키 이름(`DARAM_SESSION_ID`)·HttpOnly·SameSite는 그대로다. `flush-mode: immediate`로 로그인 1단계(비밀번호)를 pod A에서, 2단계(OTP)를 pod B에서 해도 이어지고, 비밀번호 변경의 `changeSessionId()` 뒤에도 같은 쿠키로 다른 pod에서 로그인이 유지된다(이전 ID는 401).
+  - **중복 로그인 차단·강제 퇴출:** `PRINCIPAL_NAME` 색인(`FindByIndexNameSessionRepository`)으로 같은 사용자의 세션을 찾아 다른 pod의 세션도 지운다. 같은 사용자의 동시 로그인은 사용자 행 잠금(`findByIdForUpdate`)으로 직렬화해 마지막 로그인만 남긴다. 로그 문구 `[중복 로그인 차단]`·`[관리자 강제 퇴출]`은 유지.
+  - **세션 단위 시도 제한:** 재인증 OTP(5회)·OTP 재발급 확인(5회) 실패 횟수를 `session_attempt_counter`에서 조건부 `UPDATE` 한 문장으로 원자적으로 올리고, `REQUIRES_NEW` 트랜잭션이라 요청 롤백과 무관하게 즉시 커밋된다. **검증 전에 횟수를 먼저 예약**한다. 코드 리뷰에서 "검증 후 기록" 방식은 병렬 요청 10개에서 검증이 9번 실행되는 것이 드러나 예약 후 검증으로 고쳤다. 한도에 닿은 카운터 행은 병렬 요청이 이미 읽은 대기값으로 다시 시도하지 못하게 남겨 둔다.
+  - **세션을 만들지 않는 경로:** MCP 키·SDK 클라이언트 요청과 `/actuator/health`는 `SPRING_SESSION` 행을 만들지 않는다.
+- **적용 기술 및 라이브러리 (Tech Stack):** `spring-session-jdbc` 3.5.7(Boot 관리 버전), PostgreSQL 17, Flyway V13, `JdbcTemplate`, `@Transactional(REQUIRES_NEW)`, `@Scheduled`, 테스트용 H2(PostgreSQL 모드).
+- **장애 대응 및 안전 장치 (Resilience & Fail-safe):**
+  - 읽을 수 없는 세션 값(배포 전 형식 등)은 그 속성만 "없음"으로 처리한다. 사용자 DTO를 못 읽으면 401이며 500은 없다. 배포 시 기존 로그인은 한 번 풀리므로 **1회 재로그인**이 필요하다.
+  - 시도 횟수 테이블은 FK 없이 두고, `SPRING_SESSION`에 없는 `session_id` 행을 10분마다 지우는 고아 행 정리(`SessionAttemptCounterCleanup`)로 쌓이지 않게 한다.
+  - **상한:** HPA 최대 3대는 min(DB 연결 여유 ÷ 풀 크기, 노드 메모리)로 정했다. lab PostgreSQL은 `max_connections` 100, 사용 중 26, 관리 API 풀 10개 × 3 pod = 30이라 여유가 있다.
+  - **한계:** 같은 사용자가 풀 크기(10) 이상으로 동시에 로그인하면 사용자 행 잠금을 기다리는 연결이 풀을 채울 수 있다. 관리 콘솔의 로그인 규모에서는 비현실적이라 받아들였다.
+  - lab 검증(2대 이상 pod 실환경, PostgreSQL 17 SQL 확인)은 **Task 6에서 수행 예정(미실시)**.
 
 #### 4) 메뉴 & API 이중 차단 RBAC 및 데이터 Diff 감사 로그
 - **존재 이유:** 프론트엔드 버튼 숨김만으로는 Postman/cURL을 통한 직접 API 호출을 막을 수 없으며, 금융 감사 시 "누가, 언제, 어떤 데이터를 어떻게 바꿨는지" 증빙해야 합니다.
@@ -493,13 +509,16 @@ flowchart LR
 | **Password Reuse Check** | 이력 해시마다 `PasswordEncoder.matches` (해시 동등 비교 배제) | BCrypt 는 같은 비밀번호도 솔트가 달라 해시가 매번 다르므로 동등 비교가 불가능하다. 솔트를 빼거나 결정적 해시를 따로 저장하면 레인보우 테이블 방어를 스스로 깨게 된다. 5개 대조(약 0.3~0.5초)는 비밀번호 변경 때만 일어나 비용이 문제되지 않는다 |
 | **Admin Password Reset** | 임시 비밀번호 1회 표시 + 첫 로그인 변경 강제(24시간) | 관리자가 비밀번호를 정해 주면 관리자와 전달 경로에 평문이 남는다. 메일 재설정 링크는 발송 인프라가 없어 범위가 커진다. 임시 값은 OTP 없이는 쓸 수 없고 곧바로 바뀌므로 전달 중 노출 피해가 짧다 |
 | **OTP QR Rendering** | 브라우저 `qrcode` 라이브러리 | 외부 QR 생성 API 는 OTP 시크릿을 제3자에게 보내고, 서버 측 ZXing 은 의존성과 이미지 전송이 늘어난다. `otpauth://` URI 를 받은 클라이언트가 직접 그리면 시크릿이 브라우저 밖으로 나가지 않는다 |
+| **Session Store** | Spring Session JDBC (기존 PostgreSQL) | Redis는 새 운영 대상(가용성·백업·접근 통제)이 늘고, sticky session은 pod 하나가 죽으면 로그아웃되며 pod 간 강제 퇴출 문제가 남는다. 이미 운영 중인 DB에 두면 인프라 추가가 없고 `PRINCIPAL_NAME` 색인으로 사용자별 세션 조회가 된다 |
+| **Attempt Limit Store** | DB 조건부 `UPDATE` 한 문장 (`REQUIRES_NEW`) | 세션 속성에 횟수를 두면 읽고 쓰는 사이 병렬 요청이 덮어써 한도를 넘는다. 한 문장으로 "한도 미만일 때만 +1"을 해 pod가 달라도 정확히 5회, 요청 롤백과도 무관 |
+| **HPA 상한 근거** | min(DB 연결 여유 ÷ 풀 크기, 노드 메모리) = 3대 | pod를 늘릴수록 DB 연결이 풀 크기만큼 늘어난다. lab `max_connections` 100 중 26 사용, 풀 10 × 3 = 30으로 안전 범위 안 |
 | **Shared Button variants** | 공용 `Button`의 `primary`/`secondary`/`danger` 세 종류 + `size="sm"`(13px) | 페이지마다 제각각이던 버튼 색·글자 크기(10px대 포함)를 한 컴포넌트로 모아 위험 동작(삭제·되돌리기)이 항상 같은 모양으로 보이게 하고, 최소 글자 크기를 한 곳에서 지킨다. 새 의존성 없이 Tailwind만 사용 |
 
 ---
 
 ## 5. 검증 및 테스트 결과 (Verification & Quality Assurance)
 
-- **전체 단위/통합 테스트:** 총 **843개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 598개, `daram-sdk-spring-boot-starter` 108개, `daram-test-agent` 28개, `daram-mcp-server` 103개) + `daram-admin-ui`(`npm run build`) 빌드 통과. `sample-receiver-service` 클린 빌드는 이전 점검에서 통과했고 이번에는 다시 확인하지 않았다. 병렬 OTP 잠금 테스트의 간헐 실패(MockMvc 요청 기록 단계가 다른 요청이 무효화한 세션을 읽는 경쟁)는 해당 테스트만 기록 없는 MockMvc로 바꿔 해결, 수정 전 40회 중 2회 실패 → 수정 후 100회 연속 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
+- **전체 단위/통합 테스트:** 총 **872개** 테스트 **100% Pass**, 실패·오류 0 (`./mvnw test` BUILD SUCCESS; `daram-common` 6개, `daram-management-api` 627개, `daram-sdk-spring-boot-starter` 108개, `daram-test-agent` 28개, `daram-mcp-server` 103개) + `daram-admin-ui`(`npm run build`) 빌드 통과(UI 빌드는 이번 세션 공유 작업에서 다시 실행하지 않음). 세션 공유 작업으로 관리 API 테스트가 598 → 627개가 되었다(2026-12-22, `./mvnw -T 1C test` BUILD SUCCESS, 5개 모듈 실패 0). `sample-receiver-service` 클린 빌드는 이전 점검에서 통과했고 이번에는 다시 확인하지 않았다. 병렬 OTP 잠금 테스트의 간헐 실패(MockMvc 요청 기록 단계가 다른 요청이 무효화한 세션을 읽는 경쟁)는 해당 테스트만 기록 없는 MockMvc로 바꿔 해결, 수정 전 40회 중 2회 실패 → 수정 후 100회 연속 통과. SDK 소비자 `ysg-batch`·`ysg-batch-households`·`ysg-batch-station-price`도 새 SDK로 `package` 컴파일 성공(읽기 전용 확인). 설정 경계 이관 후 새 SDK로 `ysg-batch` 124개·`ysg-api` 24개 테스트 전원 통과. 프로젝트 RBAC·SDK 클라이언트 관리 브라우저 E2E는 서버 기동 요청 시 수행 예정(미실시)
 - **실서버 3단 포트(8080, 8081, 3000) E2E 런타임 통합 검증:**
   1. **Management API (:8080)**: Actuator Health `UP`, Flyway V1/V2 스키마 자동 마이그레이션, Seed Data(금융 보안 관리자 5종, 프로젝트, 암호화 시크릿, DEV 스냅샷) 초기화, 2FA OTP 1단계 로그인(세션 발급 & OTP 요구) 및 RBAC 401 차단 정상 검증.
   2. **Sample Receiver Service (:8081)**:
@@ -542,6 +561,7 @@ flowchart LR
   24. `ClientIpResolverTest` / `K8sClientIpTest` (요청자 IP): 신뢰 대역에서 온 `X-Forwarded-For`만 인정, 실제 k8s 설정으로 만든 Tomcat `RemoteIpValve`를 거쳐도 파드 대역 밖 사설 주소가 IP를 위조하지 못함(설정 전에는 7개 중 4개 실패)
   25. `ErrorTextSanitizerTest` (오류 문구 마스킹, 196개): 개발 중 샜던 형태를 모은 말뭉치를 여러 문맥에 넣어 검사, 고정 시드 무작위 조합 2만 건에서 비밀 노출 0건, 악의적 입력 200회 처리 2초 제한, 평범한 오류 문구 유지, 띄어 쓴 이름·한글 이름과 이름 없는 JWT·플랫폼 키, 긴 덩어리나 JSON 안에서 가려도 함께 가려지던 다른 값이 드러나지 않음
   26. `McpEndpointTest` / `McpBodyLimitTest` / `ManagementApiClientTest` / `ManagementApiDownTest` / `McpServerOnKubernetesTest` (MCP 서버): 실제 HTTP로 띄운 가짜 관리 서버에 키가 그대로 전달됨, 16개 스레드 × 10회 동시 호출에서 키와 응답이 섞이지 않음, 도구 3개 모두 읽기 전용, 관리 서버 중단·시간 초과 시 고정 문장, 계정 잠김·휴면·임시 비밀번호 상태별 문장, 읽지 못한 요청의 본문이 로그에 남지 않음, 내부 예외 문구·키 비노출, 64KB 초과 413(chunked 포함), 허용하지 않은 `Origin` 403
+  27. `SessionValueSerializationTest` / `SpringSessionStoreTest` / `MultiInstanceSessionTest` / `SessionAttemptCounterTest` / `MultiInstanceReauthLimitTest` (세션 공유, 신규 29개): 세션 값 직렬화, 저장된 세션 만료 900초, 읽을 수 없는 세션 값 → 401, 두 pod(별도 컨텍스트)에서의 로그인 2단계 분리·비밀번호 변경 뒤 쿠키 유지·중복 로그인 차단·강제 퇴출·같은 사용자 동시 로그인 시 마지막 하나만 생존, 조건부 `UPDATE` 원자성·고아 행 정리, 두 pod에 병렬 재인증 OTP 실패를 보내도 검증 5회·잠금 감사 1건. 실제 PostgreSQL 17 확인은 lab에서 예정(미실시)
 - **MCP 작업 중 별도로 수행한 점검 (개발·리뷰 기록이며 `./mvnw test`에 포함되지 않음):**
   1. **마스킹 신구 비교 (스캐너 최종판):** 정규식을 쓰던 이전 4개 버전과 스캐너에 같은 생성 입력을 넣었다. 이름이나 스킴이 있는 비밀을 담은 오류 문구 50만 건(예외 이름이 붙은 것 30만 건 + 붙지 않은 것 20만 건)에서 스캐너의 비밀 노출은 0건, 이전 버전이 가렸는데 스캐너가 놓친 경우도 0건이었다. 3.2.7의 알려진 한계는 이 입력에 포함하지 않았다.
   2. **마스킹 신구 비교 (의미 없는 조각, 별도 실험):** 이보다 앞서 스캐너로 막 바꾼 시점에, 의미 없는 조각을 무작위로 섞은 20만 건을 따로 돌렸다. 여기서는 이전 버전이 가린 것을 스캐너가 보여 준 경우가 버전별로 68~127건 있었다(예: 값이 비어 있고 바로 다른 이름이 이어지는 형태).
