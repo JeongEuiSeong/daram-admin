@@ -8,6 +8,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.io.Serializable;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +47,9 @@ public class AuthDto {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class LoginSuccessResponse {
+    public static class LoginSuccessResponse implements Serializable {
+        private static final long serialVersionUID = 1L;
+
         private Long userId;
         private String username;
         private String email;
@@ -110,7 +113,9 @@ public class AuthDto {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class MenuPermissionDto {
+    public static class MenuPermissionDto implements Serializable {
+        private static final long serialVersionUID = 1L;
+
         private String menuCode;
         private String menuName;
         private String path;
