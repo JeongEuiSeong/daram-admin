@@ -11,6 +11,8 @@ import com.daram.admin.management.security.policy.PasswordHistoryService;
 import com.daram.admin.management.security.policy.PasswordValidator;
 import com.daram.admin.management.security.policy.TemporaryPasswordGenerator;
 import com.daram.admin.management.security.project.ProjectAccessService;
+import com.daram.admin.management.security.session.AttemptPurpose;
+import com.daram.admin.management.security.session.SessionAttemptCounter;
 import com.daram.admin.management.security.session.SessionControlManager;
 import com.daram.admin.management.security.totp.TotpUtil;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,6 +50,7 @@ public class AuthService {
     private final PasswordHistoryService passwordHistoryService;
     private final TemporaryPasswordGenerator temporaryPasswordGenerator;
     private final McpKeyRepository mcpKeyRepository;
+    private final SessionAttemptCounter attemptCounter;
 
     /**
      * 1단계 로그인: ID & PW 검증
@@ -199,6 +202,9 @@ public class AuthService {
         session.removeAttribute(SESSION_PRE_AUTH_USERNAME);
         session.setMaxInactiveInterval(15 * 60); // 15분 세션 유휴 타임아웃
 
+        // 같은 사용자의 동시 로그인을 인스턴스와 관계없이 순서대로 처리한다(행 잠금은 커밋까지 유지).
+        // 세션 색인은 즉시 저장되므로, 잠금을 이어받은 다른 로그인은 이 세션을 보고 지운다 → 마지막 로그인 하나만 남는다.
+        userRepository.findByIdForUpdate(user.getId());
         // 중복 로그인 방지: 동일 계정의 기존 접속 세션 즉각 강제 파기!
         sessionControlManager.registerSession(username, session);
 
@@ -601,7 +607,7 @@ public class AuthService {
 
         // 키는 사용자 삭제 시 DB 가 함께 지우므로(ON DELETE CASCADE) 지우기 전에 센다.
         long mcpKeyCount = mcpKeyRepository.countByUserId(userId);
-        sessionControlManager.removeSession(targetUser.getUsername());
+        sessionControlManager.forceExpireUser(targetUser.getUsername()); // 모든 인스턴스의 그 사용자 세션을 즉시 끊는다
         userRepository.delete(targetUser);
         if (mcpKeyCount > 0) {
             auditLogService.log("MCP_KEYS_DELETED_WITH_USER", "User", String.valueOf(userId), operatorUsername,
@@ -706,6 +712,7 @@ public class AuthService {
 
         httpRequest.changeSessionId();
         HttpSession session = httpRequest.getSession();
+        userRepository.findByIdForUpdate(user.getId()); // 로그인 완료와 같은 직렬화(위 verifyOtpAndCompleteLogin 참고)
         sessionControlManager.registerSession(username, session);
         session.setAttribute(SESSION_USER_KEY, buildSessionUser(user));
 
@@ -761,7 +768,6 @@ public class AuthService {
     /** OTP 재발급 중인 새 시크릿 (확인 전까지 기존 OTP 유지) */
     public static final String SESSION_PENDING_OTP_SECRET = "PENDING_OTP_SECRET";
     public static final String SESSION_PENDING_OTP_CREATED_AT = "PENDING_OTP_CREATED_AT";
-    private static final String SESSION_PENDING_OTP_FAILURES = "PENDING_OTP_FAILURES";
     static final Duration PENDING_OTP_VALIDITY = Duration.ofMinutes(10);
     private static final int PENDING_OTP_MAX_FAILURES = 5;
 
@@ -804,7 +810,8 @@ public class AuthService {
         HttpSession session = httpRequest.getSession();
         session.setAttribute(SESSION_PENDING_OTP_SECRET, newSecret);
         session.setAttribute(SESSION_PENDING_OTP_CREATED_AT, Instant.now(clock));
-        session.setAttribute(SESSION_PENDING_OTP_FAILURES, 0);
+        // 확인 실패 횟수는 세션 속성이 아니라 DB 에 둔다(pod 여러 대가 같은 세션을 공유해도 정확히 센다).
+        attemptCounter.clear(session.getId(), AttemptPurpose.OTP_REISSUE);
 
         auditLogService.logWithContext("OTP_REISSUE_STARTED", "User", username, username,
                 "OTP reissue started (pending confirmation)", clientIp, userAgent, null, "POST", "/api/v1/auth/me/otp/start", 200, null, null);
@@ -828,15 +835,22 @@ public class AuthService {
             clearPendingOtp(session);
             throw new IllegalStateException("OTP 재발급 시간이 지났습니다. 처음부터 다시 진행하세요.");
         }
+        // 검증 전에 시도를 DB 에서 원자적으로 예약한다: 병렬 요청이 몇 개든, 어느 pod 로 가든 새 OTP 번호 검증은 최대 5회.
+        String sessionId = session.getId();
+        int attempt = attemptCounter.reserveAttempt(sessionId, AttemptPurpose.OTP_REISSUE, PENDING_OTP_MAX_FAILURES);
+        if (attempt == 0) {
+            clearPendingOtp(session);
+            throw new IllegalArgumentException("새 OTP 번호를 5번 틀렸습니다. 처음부터 다시 진행하세요.");
+        }
         if (!TotpUtil.verifyCode(pending, otpCode)) {
-            Integer failures = (Integer) session.getAttribute(SESSION_PENDING_OTP_FAILURES);
-            int next = (failures == null ? 0 : failures) + 1;
-            if (next >= PENDING_OTP_MAX_FAILURES) {
+            auditLogService.logIsolated("OTP_REISSUE_CONFIRM_FAILED", "User", username, username,
+                    "{\"attempt\":" + attempt + ",\"max\":" + PENDING_OTP_MAX_FAILURES + "}");
+            if (attempt >= PENDING_OTP_MAX_FAILURES) {
+                // 횟수 행은 남겨 둔다(한도 상태 유지): 대기값을 이미 읽은 병렬 요청도 예약에 실패한다. 다음 시작 때 지운다.
                 clearPendingOtp(session);
                 throw new IllegalArgumentException("새 OTP 번호를 5번 틀렸습니다. 처음부터 다시 진행하세요.");
             }
-            session.setAttribute(SESSION_PENDING_OTP_FAILURES, next);
-            throw new IllegalArgumentException(String.format("새 OTP 번호가 올바르지 않습니다. (%d/5회)", next));
+            throw new IllegalArgumentException(String.format("새 OTP 번호가 올바르지 않습니다. (%d/5회)", attempt));
         }
 
         UserEntity user = userRepository.findByUsername(username)
@@ -846,6 +860,7 @@ public class AuthService {
         recordOtpUse(user, otpCode);
         userRepository.save(user);
         clearPendingOtp(session);
+        attemptCounter.clear(sessionId, AttemptPurpose.OTP_REISSUE);
 
         auditLogService.logWithContext("OTP_REISSUED", "User", username, username,
                 "OTP secret replaced after confirmation", extractClientIp(httpRequest), httpRequest.getHeader("User-Agent"),
@@ -856,7 +871,6 @@ public class AuthService {
         if (session != null) {
             session.removeAttribute(SESSION_PENDING_OTP_SECRET);
             session.removeAttribute(SESSION_PENDING_OTP_CREATED_AT);
-            session.removeAttribute(SESSION_PENDING_OTP_FAILURES);
         }
     }
 
